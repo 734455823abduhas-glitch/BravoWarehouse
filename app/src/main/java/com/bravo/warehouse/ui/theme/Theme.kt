@@ -14,8 +14,11 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -24,6 +27,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.mutableStateOf
+import com.bravo.warehouse.BravoWarehouseApplication
 import com.bravo.warehouse.R
 
 // Onyx Pro Inspired Enterprise Palette: Deep Navy + Pure White + Onyx Crimson Red
@@ -291,11 +297,18 @@ val BravoShapes = Shapes(
 
 @Composable
 fun BravoWarehouseTheme(
-    darkTheme: Boolean = false,
+    darkTheme: Boolean? = null,
     content: @Composable () -> Unit
 ) {
-    val extendedColors = if (darkTheme) DarkBravoColors else LightBravoColors
-    val colorScheme = if (darkTheme) BravoDarkColorScheme else BravoLightColorScheme
+    val application = LocalContext.current.applicationContext as? BravoWarehouseApplication
+    val savedDarkTheme by (
+        application?.container?.isDarkMode?.collectAsStateWithLifecycle()
+            ?: remember { mutableStateOf(false) }
+        )
+    val useDarkTheme = darkTheme ?: savedDarkTheme
+
+    val extendedColors = if (useDarkTheme) DarkBravoColors else LightBravoColors
+    val colorScheme = if (useDarkTheme) BravoDarkColorScheme else BravoLightColorScheme
 
     val view = LocalView.current
     if (!view.isInEditMode) {
@@ -304,7 +317,7 @@ fun BravoWarehouseTheme(
             if (window != null) {
                 val controller = WindowCompat.getInsetsController(window, view)
                 controller.isAppearanceLightStatusBars = false
-                controller.isAppearanceLightNavigationBars = !darkTheme
+                controller.isAppearanceLightNavigationBars = !useDarkTheme
             }
         }
     }
