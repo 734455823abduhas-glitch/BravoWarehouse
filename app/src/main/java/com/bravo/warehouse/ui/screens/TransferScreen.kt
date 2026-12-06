@@ -1,933 +1,446 @@
 package com.bravo.warehouse.ui.screens
 
-import android.content.Context
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.CompareArrows
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.bravo.warehouse.data.entity.FactorySettingsEntity
 import com.bravo.warehouse.data.entity.ItemEntity
-import com.bravo.warehouse.data.entity.TransferEntity
+import com.bravo.warehouse.data.entity.UserEntity
 import com.bravo.warehouse.data.entity.WarehouseEntity
-import com.bravo.warehouse.data.repository.TransferLine
-import com.bravo.warehouse.data.repository.TransferRepository
+import com.bravo.warehouse.data.model.DocumentStatus
+import com.bravo.warehouse.data.model.DocumentType
+import com.bravo.warehouse.data.repository.DraftLineInput
+import com.bravo.warehouse.ui.components.BravoDateSelectorField
+import com.bravo.warehouse.ui.components.BravoDropdownSelector
+import com.bravo.warehouse.ui.components.BravoEmptyState
+import com.bravo.warehouse.ui.components.BravoTopBar
+import com.bravo.warehouse.ui.components.DecimalTextField
+import com.bravo.warehouse.ui.components.FeedbackBanner
+import com.bravo.warehouse.ui.components.OnyxSectionCard
+import com.bravo.warehouse.ui.components.OnyxSectionHeader
+import com.bravo.warehouse.ui.components.StatusBadge
+import com.bravo.warehouse.ui.components.bravoTextFieldColors
+import com.bravo.warehouse.ui.theme.BravoTheme
+import com.bravo.warehouse.ui.viewmodel.BravoWarehouseViewModel
+import com.bravo.warehouse.util.DateTimeUtils
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
-private val TransferNavy = Color(0xFF082F68)
-private val TransferRed = Color(0xFFE5242A)
-private val TransferText = Color(0xFF102B50)
-private val TransferBorder = Color(0xFFB7C8DF)
-private val TransferGreen = Color(0xFF16834A)
-
-private data class TransferDraftLine(
+private data class TransferUiLine(
     val item: ItemEntity,
-    val quantity: Double
+    val quantity: Double,
+    val notes: String = ""
 )
 
 @Composable
 fun TransferScreen(
-    items: List<ItemEntity>,
-    warehouses: List<WarehouseEntity>,
-    transferRepository: TransferRepository
+    draftId: Long,
+    viewModel: BravoWarehouseViewModel,
+    activeItems: List<ItemEntity>,
+    activeWarehouses: List<WarehouseEntity>,
+    settings: FactorySettingsEntity,
+    activeUser: UserEntity,
+    onBack: () -> Unit
 ) {
-    val context = LocalContext.current
-
-    val preferences = remember {
-        context.getSharedPreferences("bravo_settings", Context.MODE_PRIVATE)
-    }
-
-    val defaultWarehouseId = remember {
-        preferences.getLong("default_warehouse_id", 0L)
-            .takeIf { it > 0L }
-    }
-
-    var source by remember { mutableStateOf<WarehouseEntity?>(null) }
-    var destination by remember { mutableStateOf<WarehouseEntity?>(null) }
-
-    var selectedItem by remember { mutableStateOf<ItemEntity?>(null) }
-    var quantity by remember { mutableStateOf("") }
-    var notes by remember { mutableStateOf("") }
-
-    var draftLines by remember {
-        mutableStateOf(listOf<TransferDraftLine>())
-    }
-
-    var itemMenu by remember { mutableStateOf(false) }
-    var sourceMenu by remember { mutableStateOf(false) }
-    var destinationMenu by remember { mutableStateOf(false) }
-
-    var message by remember { mutableStateOf("") }
-    var loading by remember { mutableStateOf(false) }
-    var showApprovalDialog by remember { mutableStateOf(false) }
-
-    var editingIndex by remember { mutableIntStateOf(-1) }
-    var editingQuantity by remember { mutableStateOf("") }
-
-    var selectedDocument by remember {
-        mutableStateOf<List<TransferEntity>>(emptyList())
-    }
-
-    var selectedDocumentNumber by remember {
-        mutableStateOf("")
-    }
-
+    val colors = BravoTheme.colors
     val scope = rememberCoroutineScope()
+    var currentDocId by remember { mutableLongStateOf(draftId) }
+    var docNumber by remember { mutableStateOf("") }
+    var docDate by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var sourceWarehouse by remember { mutableStateOf<WarehouseEntity?>(null) }
+    var destWarehouse by remember { mutableStateOf<WarehouseEntity?>(null) }
+    var notes by remember { mutableStateOf("") }
+    var lines by remember { mutableStateOf<List<TransferUiLine>>(emptyList()) }
 
-    val transfers by transferRepository
-        .getAllTransfers()
-        .collectAsState(initial = emptyList())
+    var pickerItem by remember { mutableStateOf<ItemEntity?>(null) }
+    var sourceBalance by remember { mutableStateOf<Double?>(null) }
+    var qtyInput by remember { mutableStateOf("") }
+    var lineNotesInput by remember { mutableStateOf("") }
 
-    LaunchedEffect(warehouses, defaultWarehouseId) {
-        if (warehouses.none { it.id == source?.id }) {
-            source = warehouses.firstOrNull {
-                it.id == defaultWarehouseId && it.isActive
-            } ?: warehouses.firstOrNull { it.isActive }
-        }
+    var feedback by remember { mutableStateOf("") }
+    var feedbackError by remember { mutableStateOf(false) }
+    var isSubmitting by remember { mutableStateOf(false) }
 
-        if (
-            destination?.id == source?.id ||
-            warehouses.none { it.id == destination?.id }
-        ) {
-            destination = null
-        }
-    }
-
-    val totalQuantity = draftLines.sumOf { it.quantity }
-
-    val groupedTransfers = remember(transfers) {
-        transfers
-            .filter { it.isApproved }
-            .groupBy { it.transferNumber }
-            .values
-            .sortedByDescending { group ->
-                group.maxOfOrNull { it.transferDate } ?: 0L
+    LaunchedEffect(draftId) {
+        if (draftId > 0L) {
+            val loaded = viewModel.getDocumentWithLines(draftId)
+            if (loaded != null && loaded.document.status == DocumentStatus.DRAFT) {
+                currentDocId = loaded.document.id
+                docNumber = loaded.document.documentNumber
+                docDate = loaded.document.documentDate
+                notes = loaded.document.notes
+                sourceWarehouse = viewModel.getWarehouseById(loaded.document.warehouseId)
+                destWarehouse = loaded.document.destinationWarehouseId?.let { viewModel.getWarehouseById(it) }
+                lines = loaded.lines.mapNotNull { l ->
+                    val item = viewModel.getItemById(l.itemId) ?: return@mapNotNull null
+                    TransferUiLine(item = item, quantity = l.quantity, notes = l.notes)
+                }
             }
+        } else if (docNumber.isBlank()) {
+            docNumber = viewModel.generateDocumentNumber(DocumentType.TRANSFER)
+        }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
+    LaunchedEffect(activeWarehouses) {
+        if (draftId == 0L && activeWarehouses.isNotEmpty()) {
+            if (sourceWarehouse == null) {
+                sourceWarehouse = activeWarehouses.firstOrNull { it.isDefault } ?: activeWarehouses.first()
+            }
+            if (destWarehouse == null && activeWarehouses.size >= 2) {
+                destWarehouse = activeWarehouses.firstOrNull { it.id != sourceWarehouse?.id }
+            }
+        }
+    }
 
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = TransferNavy
+    LaunchedEffect(sourceWarehouse, pickerItem) {
+        val src = sourceWarehouse
+        val it = pickerItem
+        sourceBalance = if (src != null && it != null) viewModel.getBalance(it.id, src.id) else null
+    }
+
+    Scaffold(
+        containerColor = colors.background,
+        contentWindowInsets = WindowInsets.safeDrawing,
+        topBar = {
+            BravoTopBar(
+                title = if (currentDocId > 0L) "تعديل مسودة تحويل" else "تحويل ذري بين المخازن",
+                subtitle = if (docNumber.isNotBlank()) "رقم: $docNumber" else null,
+                onBack = onBack
             )
-        ) {
-            Column(
-                modifier = Modifier.padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    "التحويل بين المخازن",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
-                )
-
-                Text(
-                    "إنشاء وإدارة مستندات التحويل متعددة الأصناف",
-                    color = Color.White.copy(alpha = 0.9f)
-                )
-
-                HorizontalDivider(
-                    color = Color.White.copy(alpha = 0.3f)
-                )
-
-                Text(
-                    "أضف الأصناف والكميات ثم اعتمد التحويل دفعة واحدة.",
-                    color = Color.White.copy(alpha = 0.9f)
-                )
-            }
         }
-
-        // بيانات المخازن
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = Color.White
-            ),
-            border = BorderStroke(1.dp, TransferBorder)
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Text(
-                    "بيانات التحويل",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = TransferNavy
-                )
-
-                Text("مخزن المصدر", color = TransferText)
-
-                Box {
-                    OutlinedTextField(
-                        value = source?.warehouseName ?: "",
-                        onValueChange = {},
-                        readOnly = true,
-                        placeholder = {
-                            Text("اختر مخزن المصدر")
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
-                    )
-
-                    Box(
-                        Modifier
-                            .matchParentSize()
-                            .clickable { sourceMenu = true }
-                    )
-
-                    DropdownMenu(
-                        expanded = sourceMenu,
-                        onDismissRequest = { sourceMenu = false }
-                    ) {
-                        warehouses
-                            .filter { it.isActive }
-                            .forEach { warehouse ->
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(warehouse.warehouseName)
-                                    },
-                                    onClick = {
-                                        source = warehouse
-
-                                        if (destination?.id == warehouse.id) {
-                                            destination = null
-                                        }
-
-                                        sourceMenu = false
-                                        message = ""
-                                    }
-                                )
-                            }
-                    }
-                }
-
-                Text("المخزن المستلم", color = TransferText)
-
-                Box {
-                    OutlinedTextField(
-                        value = destination?.warehouseName ?: "",
-                        onValueChange = {},
-                        readOnly = true,
-                        placeholder = {
-                            Text("اختر المخزن المستلم")
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
-                    )
-
-                    Box(
-                        Modifier
-                            .matchParentSize()
-                            .clickable { destinationMenu = true }
-                    )
-
-                    DropdownMenu(
-                        expanded = destinationMenu,
-                        onDismissRequest = {
-                            destinationMenu = false
-                        }
-                    ) {
-                        warehouses
-                            .filter {
-                                it.isActive && it.id != source?.id
-                            }
-                            .forEach { warehouse ->
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(warehouse.warehouseName)
-                                    },
-                                    onClick = {
-                                        destination = warehouse
-                                        destinationMenu = false
-                                        message = ""
-                                    }
-                                )
-                            }
-                    }
-                }
-            }
-        }
-
-        // إضافة الأصناف
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = Color.White
-            ),
-            border = BorderStroke(1.dp, TransferBorder)
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Text(
-                    "إضافة الأصناف",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = TransferNavy
-                )
-
-                Box {
-                    OutlinedTextField(
-                        value = selectedItem?.let {
-                            "${it.itemCode} - ${it.itemName}"
-                        } ?: "",
-                        onValueChange = {},
-                        readOnly = true,
-                        placeholder = {
-                            Text("اختر الصنف")
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
-                    )
-
-                    Box(
-                        Modifier
-                            .matchParentSize()
-                            .clickable { itemMenu = true }
-                    )
-
-                    DropdownMenu(
-                        expanded = itemMenu,
-                        onDismissRequest = { itemMenu = false },
-                        modifier = Modifier.heightIn(max = 300.dp)
-                    ) {
-                        items
-                            .filter { it.isActive }
-                            .forEach { item ->
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            "${item.itemCode} - ${item.itemName}"
-                                        )
-                                    },
-                                    onClick = {
-                                        selectedItem = item
-                                        itemMenu = false
-                                        message = ""
-                                    }
-                                )
-                            }
-                    }
-                }
-
-                OutlinedTextField(
-                    value = quantity,
-                    onValueChange = {
-                        quantity = it
-                        message = ""
-                    },
-                    label = { Text("الكمية") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp)
-                )
-
-                OutlinedButton(
-                    onClick = {
-                        val item = selectedItem
-                        val amount = quantity.toDoubleOrNull()
-
-                        when {
-                            item == null ->
-                                message = "يرجى اختيار الصنف"
-
-                            amount == null ||
-                                !amount.isFinite() ||
-                                amount <= 0.0 ->
-                                message = "أدخل كمية صحيحة أكبر من صفر"
-
-                            draftLines.any {
-                                it.item.id == item.id
-                            } ->
-                                message = "الصنف موجود مسبقاً في المستند"
-
-                            else -> {
-                                draftLines = draftLines + TransferDraftLine(
-                                    item = item,
-                                    quantity = amount
-                                )
-
-                                selectedItem = null
-                                quantity = ""
-                                message = "تمت إضافة الصنف إلى المستند"
-                            }
-                        }
-                    },
-                    enabled = !loading,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Text("＋ إضافة الصنف إلى المستند")
-                }
-            }
-        }
-
-        // أصناف المستند
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = Color.White
-            ),
-            border = BorderStroke(1.dp, TransferBorder)
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Text(
-                    "أصناف مستند التحويل (${draftLines.size})",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = TransferNavy
-                )
-
-                if (draftLines.isEmpty()) {
-                    Text(
-                        "لم تتم إضافة أصناف بعد.",
-                        color = Color.Gray
-                    )
-                }
-
-                draftLines.forEachIndexed { index, line ->
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(
-                            containerColor = Color(0xFFF3F6FC)
-                        ),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                "${line.item.itemCode} - ${line.item.itemName}",
-                                fontWeight = FontWeight.Bold,
-                                color = TransferText
-                            )
-
-                            if (editingIndex == index) {
-                                OutlinedTextField(
-                                    value = editingQuantity,
-                                    onValueChange = {
-                                        editingQuantity = it
-                                    },
-                                    label = {
-                                        Text("الكمية الجديدة")
-                                    },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    TextButton(
-                                        onClick = {
-                                            val newAmount =
-                                                editingQuantity.toDoubleOrNull()
-
-                                            if (
-                                                newAmount != null &&
-                                                newAmount.isFinite() &&
-                                                newAmount > 0
-                                            ) {
-                                                draftLines =
-                                                    draftLines.toMutableList().also {
-                                                        it[index] = line.copy(
-                                                            quantity = newAmount
-                                                        )
-                                                    }
-
-                                                editingIndex = -1
-                                                editingQuantity = ""
-                                                message = ""
-                                            } else {
-                                                message =
-                                                    "أدخل كمية صحيحة أكبر من صفر"
-                                            }
-                                        },
-                                        enabled = !loading
-                                    ) {
-                                        Text("حفظ")
-                                    }
-
-                                    TextButton(
-                                        onClick = {
-                                            editingIndex = -1
-                                            editingQuantity = ""
-                                        }
-                                    ) {
-                                        Text("إلغاء")
-                                    }
-                                }
-                            } else {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        "الكمية: ${line.quantity}",
-                                        modifier = Modifier.weight(1f),
-                                        color = TransferNavy
-                                    )
-
-                                    TextButton(
-                                        onClick = {
-                                            editingIndex = index
-                                            editingQuantity =
-                                                line.quantity.toString()
-                                        },
-                                        enabled = !loading
-                                    ) {
-                                        Text("تعديل")
-                                    }
-
-                                    TextButton(
-                                        onClick = {
-                                            draftLines =
-                                                draftLines.filterIndexed {
-                                                    i, _ -> i != index
-                                                }
-                                        },
-                                        enabled = !loading
-                                    ) {
-                                        Text(
-                                            "حذف",
-                                            color = TransferRed
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                HorizontalDivider(color = TransferBorder)
-
-                Text(
-                    "إجمالي الأصناف: ${draftLines.size}",
-                    fontWeight = FontWeight.Bold,
-                    color = TransferNavy
-                )
-
-                Text(
-                    "إجمالي الكميات: $totalQuantity",
-                    fontWeight = FontWeight.Bold,
-                    color = TransferNavy
-                )
-            }
-        }
-
-        OutlinedTextField(
-            value = notes,
-            onValueChange = { notes = it },
-            label = { Text("ملاحظات المستند") },
-            modifier = Modifier.fillMaxWidth(),
-            minLines = 2,
-            shape = RoundedCornerShape(12.dp),
-            enabled = !loading
-        )
-
-        // زر الاعتماد
-        Button(
-            onClick = {
-                val from = source
-                val to = destination
-
-                when {
-                    from == null ->
-                        message = "يرجى اختيار مخزن المصدر"
-
-                    to == null ->
-                        message = "يرجى اختيار المخزن المستلم"
-
-                    from.id == to.id ->
-                        message = "لا يمكن التحويل إلى المخزن نفسه"
-
-                    draftLines.isEmpty() ->
-                        message = "أضف صنفاً واحداً على الأقل"
-
-                    editingIndex >= 0 ->
-                        message = "احفظ تعديل الكمية أولاً"
-
-                    loading ->
-                        Unit
-
-                    else ->
-                        showApprovalDialog = true
-                }
-            },
-            enabled = !loading,
+    ) { padding ->
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .height(54.dp),
-            shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = TransferRed,
-                contentColor = Color.White
-            )
+                .fillMaxSize()
+                .padding(padding)
         ) {
-            Text(
-                "اعتماد مستند التحويل",
-                fontWeight = FontWeight.Bold
-            )
-        }
-
-        // سجل مستندات التحويل
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = Color.White
-            ),
-            border = BorderStroke(1.dp, TransferBorder)
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 880.dp)
+                    .align(Alignment.TopCenter)
+                    .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(top = 12.dp, bottom = 32.dp)
             ) {
-                Text(
-                    "سجل مستندات التحويل",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = TransferNavy
-                )
-
-                if (groupedTransfers.isEmpty()) {
-                    Text(
-                        "لا توجد مستندات تحويل معتمدة.",
-                        color = Color.Gray
-                    )
+                if (feedback.isNotBlank()) {
+                    item { FeedbackBanner(feedback, feedbackError) { feedback = "" } }
                 }
 
-                groupedTransfers.forEach { group ->
-                    val first = group.first()
+                if (activeWarehouses.size < 2) {
+                    item {
+                        BravoEmptyState(
+                            icon = Icons.AutoMirrored.Filled.CompareArrows,
+                            title = "مطلوب مخزنان نشطان على الأقل",
+                            message = "أضف مخزناً ثانياً من شاشة إدارة المخازن لإجراء عمليات التحويل بين المخازن."
+                        )
+                    }
+                }
 
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                scope.launch {
-                                    selectedDocumentNumber =
-                                        first.transferNumber
+                item {
+                    OnyxSectionCard(
+                        title = "بيانات مستند التحويل",
+                        subtitle = "نقل متزامن (صرف من المصدر + استلام في الوجهة)",
+                        icon = Icons.AutoMirrored.Filled.CompareArrows,
+                        accentColor = colors.navyAccent
+                    ) {
+                        if (sourceWarehouse != null && destWarehouse != null) {
+                            StatusBadge(
+                                text = "المسار: ${sourceWarehouse!!.name} ⬅ ${destWarehouse!!.name}",
+                                containerColor = colors.surfaceVariant,
+                                contentColor = colors.navyText
+                            )
+                        }
+                        OutlinedTextField(
+                            value = docNumber,
+                            onValueChange = { docNumber = it },
+                            label = { Text("رقم مستند التحويل *") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("transfer_doc_number"),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = bravoTextFieldColors()
+                        )
+                        BravoDateSelectorField(
+                            label = "تاريخ التحويل",
+                            timestamp = docDate,
+                            dateFormat = settings.dateFormat,
+                            onDateSelected = { docDate = it }
+                        )
+                        BravoDropdownSelector(
+                            label = "المخزن المصدر *",
+                            selectedText = sourceWarehouse?.let { "${it.name} (${it.code})" } ?: "",
+                            options = activeWarehouses,
+                            optionLabel = { "${it.name} (${it.code})" },
+                            onSelect = { selected ->
+                                sourceWarehouse = selected
+                                if (destWarehouse?.id == selected.id) {
+                                    destWarehouse = activeWarehouses.firstOrNull { it.id != selected.id }
+                                }
+                            }
+                        )
+                        BravoDropdownSelector(
+                            label = "المخزن الوجهة *",
+                            selectedText = destWarehouse?.let { "${it.name} (${it.code})" } ?: "",
+                            options = activeWarehouses.filter { it.id != sourceWarehouse?.id },
+                            optionLabel = { "${it.name} (${it.code})" },
+                            onSelect = { destWarehouse = it }
+                        )
+                        OutlinedTextField(
+                            value = notes,
+                            onValueChange = { notes = it },
+                            label = { Text("ملاحظات") },
+                            minLines = 2,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = bravoTextFieldColors()
+                        )
+                    }
+                }
 
-                                    selectedDocument =
-                                        transferRepository.getTransfersByNumber(
-                                            first.transferNumber
-                                        )
+                item {
+                    OnyxSectionCard(
+                        title = "إضافة صنف للتحويل",
+                        subtitle = "يتم التحقق من توفر الكمية في المخزن المصدر",
+                        icon = Icons.Default.Add,
+                        accentColor = colors.navyAccent
+                    ) {
+                        BravoDropdownSelector(
+                            label = "اختر الصنف *",
+                            selectedText = pickerItem?.let { "${it.code} - ${it.name} (${it.unit})" } ?: "",
+                            options = activeItems.filter { item -> lines.none { it.item.id == item.id } },
+                            optionLabel = { "${it.code} - ${it.name} (${it.unit})" },
+                            onSelect = { pickerItem = it }
+                        )
+                        if (pickerItem != null && sourceBalance != null) {
+                            val bal = sourceBalance!!
+                            StatusBadge(
+                                text = "المتاح في مخزن المصدر: ${DateTimeUtils.formatQty(bal)} ${pickerItem!!.unit}",
+                                containerColor = if (bal > 0.0) colors.greenContainer else colors.redContainer,
+                                contentColor = if (bal > 0.0) colors.green else colors.red
+                            )
+                        }
+                        DecimalTextField(
+                            value = qtyInput,
+                            onValueChange = { qtyInput = it },
+                            label = "الكمية المحولة *"
+                        )
+                        OutlinedTextField(
+                            value = lineNotesInput,
+                            onValueChange = { lineNotesInput = it },
+                            label = { Text("ملاحظة السطر (اختياري)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = bravoTextFieldColors()
+                        )
+                        Button(
+                            onClick = {
+                                val item = pickerItem
+                                val qty = qtyInput.toDoubleOrNull()
+                                val bal = sourceBalance ?: 0.0
+                                when {
+                                    sourceWarehouse == null -> {
+                                        feedback = "يرجى تحديد مخزن المصدر"
+                                        feedbackError = true
+                                    }
+                                    item == null -> {
+                                        feedback = "يرجى اختيار صنف"
+                                        feedbackError = true
+                                    }
+                                    qty == null || qty <= 0.0 -> {
+                                        feedback = "الكمية يجب أن تكون أكبر من صفر"
+                                        feedbackError = true
+                                    }
+                                    qty > bal + 0.000001 -> {
+                                        feedback = "الكمية المطلوبة تتجاوز رصيد مخزن المصدر (${DateTimeUtils.formatQty(bal)})"
+                                        feedbackError = true
+                                    }
+                                    lines.any { it.item.id == item.id } -> {
+                                        feedback = "الصنف مضاف بالفعل"
+                                        feedbackError = true
+                                    }
+                                    else -> {
+                                        lines = lines + TransferUiLine(item, qty, lineNotesInput.trim())
+                                        pickerItem = null
+                                        qtyInput = ""
+                                        lineNotesInput = ""
+                                        feedback = ""
+                                    }
                                 }
                             },
-                        colors = CardDefaults.cardColors(
-                            containerColor = Color(0xFFF3F6FC)
-                        ),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("transfer_add_line_btn"),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = colors.primaryButton, contentColor = Color.White)
                         ) {
-                            Text(
-                                "رقم المستند: ${first.transferNumber}",
-                                fontWeight = FontWeight.Bold,
-                                color = TransferNavy
-                            )
-
-                            Text(
-                                "عدد الأصناف: ${group.size}",
-                                color = TransferText
-                            )
-
-                            Text(
-                                "التاريخ: ${
-                                    SimpleDateFormat(
-                                        "yyyy/MM/dd HH:mm",
-                                        Locale.getDefault()
-                                    ).format(Date(first.transferDate))
-                                }",
-                                color = TransferText
-                            )
-
-                            Text(
-                                "اضغط لعرض التفاصيل",
-                                color = TransferGreen
-                            )
+                            Icon(Icons.Default.Add, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("إضافة الصنف للقائمة", fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
-            }
-        }
 
-        if (message.isNotEmpty()) {
-            val success = message.startsWith("تم")
-
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(
-                    containerColor = if (success)
-                        Color(0xFFE8F5EC)
-                    else
-                        Color(0xFFFFEEEE)
-                ),
-                border = BorderStroke(
-                    1.dp,
-                    if (success) TransferGreen else TransferRed
-                )
-            ) {
-                Text(
-                    message,
-                    modifier = Modifier.padding(14.dp),
-                    color = if (success) TransferGreen else TransferRed
-                )
-            }
-        }
-
-        Spacer(Modifier.height(8.dp))
-    }
-
-    // تأكيد الاعتماد
-    if (showApprovalDialog) {
-        AlertDialog(
-            onDismissRequest = {
-                showApprovalDialog = false
-            },
-            title = {
-                Text("تأكيد اعتماد التحويل")
-            },
-            text = {
-                Text(
-                    "سيتم ترحيل ${draftLines.size} صنفاً من مخزن المصدر إلى المخزن المستلم. هل تريد المتابعة؟"
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showApprovalDialog = false
-
-                        val from = source
-                        val to = destination
-
-                        if (from != null && to != null) {
-                            scope.launch {
-                                loading = true
-                                message = ""
-
-                                try {
-                                    val number =
-                                        "TR-${System.currentTimeMillis()}"
-
-                                    transferRepository.createTransfers(
-                                        transferNumber = number,
-                                        lines = draftLines.map {
-                                            TransferLine(
-                                                itemId = it.item.id,
-                                                quantity = it.quantity
-                                            )
-                                        },
-                                        sourceWarehouseId = from.id,
-                                        destinationWarehouseId = to.id,
-                                        notes = notes.trim()
-                                    )
-
-                                    message =
-                                        "تم اعتماد التحويل بنجاح. رقم المستند: $number"
-
-                                    draftLines = emptyList()
-                                    selectedItem = null
-                                    quantity = ""
-                                    notes = ""
-                                    destination = null
-
-                                } catch (e: Exception) {
-                                    message = when {
-                                        e.message?.contains(
-                                            "Insufficient stock",
-                                            ignoreCase = true
-                                        ) == true ->
-                                            "الرصيد غير كافٍ لأحد الأصناف"
-
-                                        e.message?.contains(
-                                            "Duplicate items",
-                                            ignoreCase = true
-                                        ) == true ->
-                                            "يوجد صنف مكرر في المستند"
-
-                                        else ->
-                                            "فشل التحويل: ${
-                                                e.message ?: "خطأ غير معروف"
-                                            }"
+                if (lines.isNotEmpty()) {
+                    item {
+                        OnyxSectionHeader(title = "أصناف التحويل (${lines.size})")
+                    }
+                    itemsIndexed(lines, key = { _, l -> l.item.id }) { idx, line ->
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = CardDefaults.cardColors(containerColor = colors.surface),
+                            border = BorderStroke(1.dp, colors.border)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(IntrinsicSize.Min),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(4.dp)
+                                        .fillMaxHeight()
+                                        .background(colors.navyAccent)
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "${idx + 1}. ${line.item.name} (${line.item.code})",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = colors.navyText,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "الكمية المحولة: ${DateTimeUtils.formatQty(line.quantity)} ${line.item.unit}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.muted
+                                        )
+                                        if (line.notes.isNotBlank()) {
+                                            Text(line.notes, style = MaterialTheme.typography.labelSmall, color = colors.muted)
+                                        }
                                     }
-                                } finally {
-                                    loading = false
+                                    IconButton(
+                                        onClick = { lines = lines.filterNot { it.item.id == line.item.id } },
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    ) {
+                                        Icon(Icons.Default.Delete, contentDescription = "إزالة", tint = colors.red)
+                                    }
                                 }
                             }
                         }
                     }
-                ) {
-                    Text(
-                        "نعم، اعتماد",
-                        color = TransferGreen
-                    )
                 }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        showApprovalDialog = false
-                    }
-                ) {
-                    Text("إلغاء")
-                }
-            }
-        )
-    }
 
-    // تفاصيل مستند سابق
-    if (selectedDocument.isNotEmpty()) {
-        AlertDialog(
-            onDismissRequest = {
-                selectedDocument = emptyList()
-                selectedDocumentNumber = ""
-            },
-            title = {
-                Text(
-                    "تفاصيل مستند التحويل",
-                    color = TransferNavy,
-                    fontWeight = FontWeight.Bold
-                )
-            },
-            text = {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 450.dp)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        "رقم المستند: $selectedDocumentNumber",
-                        fontWeight = FontWeight.Bold
-                    )
-
-                    val first = selectedDocument.first()
-
-                    Text(
-                        "التاريخ: ${
-                            SimpleDateFormat(
-                                "yyyy/MM/dd HH:mm",
-                                Locale.getDefault()
-                            ).format(Date(first.transferDate))
-                        }"
-                    )
-
-                    Text(
-                        "من مخزن: ${
-                            warehouses.firstOrNull {
-                                it.id == first.sourceWarehouseId
-                            }?.warehouseName ?: first.sourceWarehouseId
-                        }"
-                    )
-
-                    Text(
-                        "إلى مخزن: ${
-                            warehouses.firstOrNull {
-                                it.id == first.destinationWarehouseId
-                            }?.warehouseName ?: first.destinationWarehouseId
-                        }"
-                    )
-
-                    HorizontalDivider()
-
-                    selectedDocument.forEach { line ->
-                        val item = items.firstOrNull {
-                            it.id == line.itemId
+                item {
+                    val draftInputs = lines.map { DraftLineInput(itemId = it.item.id, quantity = it.quantity, notes = it.notes) }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            enabled = !isSubmitting && sourceWarehouse != null && destWarehouse != null && lines.isNotEmpty(),
+                            onClick = {
+                                scope.launch {
+                                    isSubmitting = true
+                                    try {
+                                        val savedId = viewModel.saveDraft(
+                                            documentId = currentDocId,
+                                            documentNumber = docNumber,
+                                            documentType = DocumentType.TRANSFER,
+                                            warehouseId = sourceWarehouse!!.id,
+                                            destinationWarehouseId = destWarehouse!!.id,
+                                            notes = notes,
+                                            documentDate = docDate,
+                                            lines = draftInputs
+                                        )
+                                        currentDocId = savedId
+                                        feedback = "تم حفظ مسودة التحويل رقم $docNumber"
+                                        feedbackError = false
+                                    } catch (e: Exception) {
+                                        feedback = e.message ?: "تعذر حفظ المسودة"
+                                        feedbackError = true
+                                    } finally {
+                                        isSubmitting = false
+                                    }
+                                }
+                            },
+                            modifier = Modifier.weight(1f).heightIn(min = 50.dp).testTag("transfer_save_draft_btn"),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, colors.navyAccent.copy(alpha = 0.45f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.navyText)
+                        ) {
+                            Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("حفظ كمسودة", fontWeight = FontWeight.SemiBold)
                         }
 
-                        Card(
-                            colors = CardDefaults.cardColors(
-                                containerColor = Color(0xFFF3F6FC)
-                            )
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(10.dp)
+                        if (activeUser.canApproveDocuments) {
+                            Button(
+                                enabled = !isSubmitting && sourceWarehouse != null && destWarehouse != null && lines.isNotEmpty(),
+                                onClick = {
+                                    scope.launch {
+                                        isSubmitting = true
+                                        try {
+                                            viewModel.saveAndApprove(
+                                                documentId = currentDocId,
+                                                documentNumber = docNumber,
+                                                documentType = DocumentType.TRANSFER,
+                                                warehouseId = sourceWarehouse!!.id,
+                                                destinationWarehouseId = destWarehouse!!.id,
+                                                notes = notes,
+                                                documentDate = docDate,
+                                                lines = draftInputs
+                                            )
+                                            currentDocId = 0L
+                                            docNumber = viewModel.generateDocumentNumber(DocumentType.TRANSFER)
+                                            notes = ""
+                                            lines = emptyList()
+                                            feedback = "تم تنفيذ التحويل الذري (صرف + استلام) في معاملة واحدة بنجاح"
+                                            feedbackError = false
+                                        } catch (e: Exception) {
+                                            feedback = e.message ?: "تعذر تنفيذ التحويل"
+                                            feedbackError = true
+                                        } finally {
+                                            isSubmitting = false
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.weight(1f).heightIn(min = 50.dp).testTag("transfer_approve_btn"),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = colors.primaryButton, contentColor = Color.White)
                             ) {
-                                Text(
-                                    item?.itemName
-                                        ?: "صنف رقم ${line.itemId}",
-                                    fontWeight = FontWeight.Bold,
-                                    color = TransferText
-                                )
-
-                                Text(
-                                    "الكود: ${item?.itemCode ?: "-"}"
-                                )
-
-                                Text(
-                                    "الكمية: ${line.quantity}"
-                                )
+                                Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("تنفيذ واعتماد", fontWeight = FontWeight.Bold)
                             }
                         }
                     }
-
-                    HorizontalDivider()
-
-                    Text(
-                        "إجمالي الأصناف: ${selectedDocument.size}",
-                        fontWeight = FontWeight.Bold,
-                        color = TransferNavy
-                    )
-
-                    Text(
-                        "إجمالي الكميات: ${
-                            selectedDocument.sumOf { it.quantity }
-                        }",
-                        fontWeight = FontWeight.Bold,
-                        color = TransferNavy
-                    )
-
-                    Text(
-                        "الملاحظات: ${first.notes.ifBlank { "لا توجد" }}"
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        selectedDocument = emptyList()
-                        selectedDocumentNumber = ""
-                    }
-                ) {
-                    Text("إغلاق")
                 }
             }
-        )
+        }
     }
 }

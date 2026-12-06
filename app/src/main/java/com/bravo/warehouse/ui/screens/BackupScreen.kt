@@ -4,416 +4,226 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.bravo.warehouse.data.DatabaseBackupManager
+import com.bravo.warehouse.data.entity.UserEntity
+import com.bravo.warehouse.ui.components.BravoTopBar
+import com.bravo.warehouse.ui.components.FeedbackBanner
+import com.bravo.warehouse.ui.components.OnyxKpiSummaryRow
+import com.bravo.warehouse.ui.components.OnyxSectionCard
+import com.bravo.warehouse.ui.theme.BravoTheme
+import com.bravo.warehouse.ui.viewmodel.BravoWarehouseViewModel
 import kotlinx.coroutines.launch
-
-private val BackupNavy = Color(0xFF082F68)
-private val BackupRed = Color(0xFFE5242A)
-private val BackupBackground = Color(0xFFF3F6FC)
-private val BackupText = Color(0xFF102B50)
-private val BackupMuted = Color(0xFF526783)
-private val BackupBorder = Color(0xFFB7C8DF)
-private val BackupSuccessBackground = Color(0xFFE5F4EB)
-private val BackupSuccessText = Color(0xFF176B3A)
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun BackupScreen(
-    onBack: () -> Unit,
-    onRestoreComplete: () -> Unit
+    viewModel: BravoWarehouseViewModel,
+    activeUser: UserEntity,
+    itemsCount: Int,
+    warehousesCount: Int,
+    documentsCount: Int,
+    onRestoreComplete: () -> Unit,
+    onBack: () -> Unit
 ) {
+    val colors = BravoTheme.colors
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var message by remember { mutableStateOf("") }
-    var isLoading by remember { mutableStateOf(false) }
-    var showRestoreDialog by remember { mutableStateOf(false) }
-    var operationSucceeded by remember { mutableStateOf(false) }
+    var isBusy by remember { mutableStateOf(false) }
+    var pendingRestoreUri by remember { mutableStateOf<Uri?>(null) }
+    var feedback by remember { mutableStateOf("") }
+    var feedbackError by remember { mutableStateOf(false) }
 
-    val backupLauncher = rememberLauncherForActivityResult(
+    val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/zip")
-    ) { uri: Uri? ->
-
-        if (uri != null && !isLoading) {
+    ) { uri ->
+        if (uri != null) {
             scope.launch {
-                isLoading = true
-                message = ""
-                operationSucceeded = false
-
+                isBusy = true
                 try {
-                    DatabaseBackupManager.exportBackup(context, uri)
-
-                    message = "تم إنشاء النسخة الاحتياطية الشاملة بنجاح"
-                    operationSucceeded = true
-
+                    viewModel.exportBackup(context, uri)
+                    feedback = "تم إنشاء وحفظ النسخة الاحتياطية بنجاح مع التحقق SHA-256"
+                    feedbackError = false
                 } catch (e: Exception) {
-                    message = "فشل إنشاء النسخة الاحتياطية: ${e.message}"
-
+                    feedback = e.message ?: "تعذر إنشاء النسخة الاحتياطية"
+                    feedbackError = true
                 } finally {
-                    isLoading = false
+                    isBusy = false
                 }
             }
         }
     }
 
-    val restoreLauncher = rememberLauncherForActivityResult(
+    val importLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
-
-        if (uri != null && !isLoading) {
-            scope.launch {
-                isLoading = true
-                message = ""
-                operationSucceeded = false
-
-                var restoreSucceeded = false
-
-                try {
-                    DatabaseBackupManager.importBackup(context, uri)
-
-                    message = "تمت استعادة البيانات والإعدادات بنجاح"
-                    operationSucceeded = true
-                    restoreSucceeded = true
-
-                } catch (e: Exception) {
-                    message = "فشلت الاستعادة: ${e.message}"
-
-                } finally {
-                    isLoading = false
-                }
-
-                if (restoreSucceeded) {
-                    onRestoreComplete()
-                }
-            }
+    ) { uri ->
+        if (uri != null) {
+            pendingRestoreUri = uri
         }
     }
 
-    CompositionLocalProvider(
-        LocalLayoutDirection provides LayoutDirection.Rtl
-    ) {
-
-        Column(
+    Scaffold(
+        containerColor = colors.background,
+        contentWindowInsets = WindowInsets.safeDrawing,
+        topBar = {
+            BravoTopBar(
+                title = "النسخ الاحتياطي والاستعادة",
+                subtitle = "حماية البيانات والسلامة المرجعية",
+                onBack = onBack
+            )
+        }
+    ) { padding ->
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(BackupBackground)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .padding(padding)
         ) {
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-
-                TextButton(
-                    onClick = onBack,
-                    enabled = !isLoading
-                ) {
-                    Text(
-                        "رجوع",
-                        color = BackupRed,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(12.dp))
-
-                Text(
-                    text = "النسخ الاحتياطي والاستعادة",
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = BackupNavy
-                )
-            }
-
-            HorizontalDivider(
-                color = BackupBorder,
-                modifier = Modifier.padding(vertical = 16.dp)
-            )
-
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = BackupNavy
-                )
-            ) {
-                Column(
-                    modifier = Modifier.padding(18.dp)
-                ) {
-                    Text(
-                        text = "حماية بيانات مصنع براڤو برو",
-                        fontSize = 19.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
-                    )
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    Text(
-                        text = "أنشئ نسخة احتياطية من بيانات المخازن والإعدادات، واستعدها عند الحاجة.",
-                        fontSize = 15.sp,
-                        lineHeight = 25.sp,
-                        color = Color.White
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(20.dp))
-
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = Color.White
-                ),
-                border = BorderStroke(1.dp, BackupBorder),
-                elevation = CardDefaults.cardElevation(2.dp)
-            ) {
-
-                Column(
-                    modifier = Modifier.padding(16.dp)
-                ) {
-
-                    Text(
-                        "محتويات النسخة الاحتياطية",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 18.sp,
-                        color = BackupNavy
-                    )
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    listOf(
-                        "الأصناف والبيانات الأساسية",
-                        "المخازن",
-                        "حركات الوارد والمنصرف",
-                        "التحويلات بين المخازن",
-                        "إعدادات المصنع",
-                        "المخزن الافتراضي",
-                        "تنسيق التاريخ والوقت"
-                    ).forEach { item ->
-
-                        Row(
-                            modifier = Modifier.padding(vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                "✓",
-                                color = BackupRed,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 17.sp
-                            )
-
-                            Spacer(modifier = Modifier.width(10.dp))
-
-                            Text(
-                                item,
-                                color = BackupText,
-                                fontSize = 15.sp
-                            )
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            Button(
-                onClick = {
-                    backupLauncher.launch("BravoWarehouse_Backup.zip")
-                },
-                enabled = !isLoading,
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(54.dp),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = BackupNavy,
-                    contentColor = Color.White,
-                    disabledContainerColor = BackupNavy.copy(alpha = 0.5f)
-                )
+                    .fillMaxSize()
+                    .widthIn(max = 880.dp)
+                    .align(Alignment.TopCenter)
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text(
-                    text = "إنشاء نسخة احتياطية",
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
+                if (feedback.isNotBlank()) {
+                    FeedbackBanner(feedback, feedbackError) { feedback = "" }
+                }
 
-            Spacer(modifier = Modifier.height(14.dp))
+                if (isBusy) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = colors.navyAccent)
+                }
 
-            OutlinedButton(
-                onClick = {
-                    showRestoreDialog = true
-                },
-                enabled = !isLoading,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(54.dp),
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.5.dp, BackupRed),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    contentColor = BackupRed
-                )
-            ) {
-                Text(
-                    text = "استعادة نسخة احتياطية",
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-
-            if (isLoading) {
-
-                Spacer(modifier = Modifier.height(24.dp))
-
-                CircularProgressIndicator(
-                    color = BackupNavy
-                )
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                Text(
-                    "جارٍ تنفيذ العملية، يرجى الانتظار...",
-                    color = BackupText,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium
-                )
-            }
-
-            if (message.isNotEmpty()) {
-
-                Spacer(modifier = Modifier.height(20.dp))
-
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(
-                        1.dp,
-                        if (operationSucceeded) {
-                            BackupSuccessText.copy(alpha = 0.3f)
-                        } else {
-                            MaterialTheme.colorScheme.error.copy(alpha = 0.3f)
-                        }
-                    ),
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (operationSucceeded) {
-                            BackupSuccessBackground
-                        } else {
-                            MaterialTheme.colorScheme.errorContainer
-                        }
+                OnyxKpiSummaryRow(
+                    items = listOf(
+                        Triple("الأصناف", itemsCount.toString(), colors.navyAccent),
+                        Triple("المخازن", warehousesCount.toString(), colors.green),
+                        Triple("المستندات", documentsCount.toString(), colors.red)
                     )
-                ) {
+                )
 
+                OnyxSectionCard(
+                    title = "ضمانات سلامة النسخ الاحتياطي",
+                    subtitle = "تحقق رقمي متكامل وحفظ ذري لملفات قاعدة البيانات",
+                    icon = Icons.Default.VerifiedUser,
+                    accentColor = colors.green
+                ) {
                     Text(
-                        text = message,
-                        modifier = Modifier.padding(16.dp),
-                        fontSize = 15.sp,
-                        lineHeight = 24.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = if (operationSucceeded) {
-                            BackupSuccessText
-                        } else {
-                            MaterialTheme.colorScheme.onErrorContainer
-                        }
+                        text = "• دمج ملف WAL وإغلاق القاعدة بأمان قبل النسخ\n• توثيق البصمة الرقمية SHA-256 لكل نسخة\n• تضمين شعار المصنع المخصص والإعدادات والمستخدمين\n• فحص PRAGMA integrity_check والتراجع الآمن عند أي خطأ",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.muted
                     )
                 }
-            }
 
-            Spacer(modifier = Modifier.height(20.dp))
-
-            Text(
-                text = "تنبيه: احتفظ بنسخة احتياطية في مكان آمن خارج الهاتف.",
-                color = BackupMuted,
-                fontSize = 13.sp,
-                lineHeight = 21.sp
-            )
-        }
-
-        if (showRestoreDialog) {
-
-            AlertDialog(
-                onDismissRequest = {
-                    if (!isLoading) {
-                        showRestoreDialog = false
-                    }
-                },
-
-                containerColor = Color.White,
-
-                title = {
-                    Text(
-                        "تأكيد استعادة النسخة",
-                        color = BackupNavy,
-                        fontWeight = FontWeight.Bold
-                    )
-                },
-
-                text = {
-                    Text(
-                        "سيتم استبدال بيانات المخازن الحالية وإعدادات التطبيق بالبيانات الموجودة في النسخة المختارة. تأكد من الاحتفاظ بنسخة من بياناتك الحالية قبل المتابعة.",
-                        color = BackupText,
-                        lineHeight = 24.sp
-                    )
-                },
-
-                confirmButton = {
-                    TextButton(
-                        enabled = !isLoading,
+                OnyxSectionCard(
+                    title = "إجراءات النسخ والاستعادة",
+                    subtitle = "تصدير أرشيف ZIP أو استرجاع نسخة سابقة",
+                    icon = Icons.Default.CloudDownload,
+                    accentColor = colors.navyAccent
+                ) {
+                    Button(
+                        enabled = !isBusy && activeUser.canManageBackupAndSettings,
                         onClick = {
-                            showRestoreDialog = false
-
-                            restoreLauncher.launch(
-                                arrayOf(
-                                    "application/zip",
-                                    "application/octet-stream",
-                                    "application/x-sqlite3",
-                                    "application/vnd.sqlite3",
-                                    "*/*"
-                                )
-                            )
-                        }
+                            val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+                            exportLauncher.launch("BravoWarehouse_Backup_$stamp.zip")
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp)
+                            .testTag("backup_export_btn"),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = colors.primaryButton, contentColor = Color.White)
                     ) {
-                        Text(
-                            "متابعة",
-                            color = BackupRed,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Icon(Icons.Default.CloudDownload, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("إنشاء وتصدير نسخة احتياطية (ZIP)", fontWeight = FontWeight.Bold)
                     }
-                },
 
-                dismissButton = {
-                    TextButton(
-                        enabled = !isLoading,
+                    OutlinedButton(
+                        enabled = !isBusy && activeUser.canManageBackupAndSettings,
                         onClick = {
-                            showRestoreDialog = false
-                        }
+                            importLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp)
+                            .testTag("backup_import_btn"),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, colors.red.copy(alpha = 0.55f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.red)
                     ) {
+                        Icon(Icons.Default.Restore, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("استعادة نسخة احتياطية من ملف", fontWeight = FontWeight.Bold)
+                    }
+
+                    if (!activeUser.canManageBackupAndSettings) {
                         Text(
-                            "إلغاء",
-                            color = BackupMuted
+                            text = "ليس لديك صلاحية إدارة النسخ الاحتياطي في الحساب النشط.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.red
                         )
                     }
                 }
-            )
+            }
         }
+    }
+
+    pendingRestoreUri?.let { uri ->
+        AlertDialog(
+            onDismissRequest = { pendingRestoreUri = null },
+            containerColor = colors.surface,
+            title = { Text("تأكيد استعادة النسخة الاحتياطية", color = colors.red, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "سيتم التحقق من سلامة الملف واستبدال البيانات الحالية بمحتويات النسخة الاحتياطية وإعادة تشغيل الواجهة.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.muted
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingRestoreUri = null
+                        scope.launch {
+                            isBusy = true
+                            try {
+                                viewModel.importBackup(context, uri)
+                                onRestoreComplete()
+                            } catch (e: Exception) {
+                                feedback = e.message ?: "فشلت استعادة النسخة الاحتياطية"
+                                feedbackError = true
+                            } finally {
+                                isBusy = false
+                            }
+                        }
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.redButton, contentColor = Color.White)
+                ) { Text("استعادة الآن") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRestoreUri = null }) { Text("إلغاء", color = colors.navyText) }
+            }
+        )
     }
 }

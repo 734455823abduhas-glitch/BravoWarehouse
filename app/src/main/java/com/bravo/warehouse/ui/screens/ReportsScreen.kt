@@ -1,6 +1,5 @@
 package com.bravo.warehouse.ui.screens
 
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -8,1240 +7,985 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items as lazyItems
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Assessment
+import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.filled.SaveAlt
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.TableView
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.bravo.warehouse.data.repository.ItemRepository
-import com.bravo.warehouse.data.repository.WarehouseRepository
-import com.bravo.warehouse.data.repository.StockMovementRepository
-import com.bravo.warehouse.data.repository.TransferRepository
+import com.bravo.warehouse.data.dao.DocumentWithLines
+import com.bravo.warehouse.data.dao.ItemWarehouseBalanceTuple
+import com.bravo.warehouse.data.entity.FactorySettingsEntity
+import com.bravo.warehouse.data.entity.ItemEntity
+import com.bravo.warehouse.data.entity.StockMovementEntity
+import com.bravo.warehouse.data.entity.UserEntity
+import com.bravo.warehouse.data.entity.WarehouseEntity
+import com.bravo.warehouse.data.model.DocumentStatus
+import com.bravo.warehouse.data.model.DocumentType
+import com.bravo.warehouse.data.model.MovementType
+import com.bravo.warehouse.ui.components.BravoDateSelectorField
+import com.bravo.warehouse.ui.components.BravoDropdownSelector
+import com.bravo.warehouse.ui.components.BravoEmptyState
+import com.bravo.warehouse.ui.components.BravoSearchField
+import com.bravo.warehouse.ui.components.BravoTopBar
+import com.bravo.warehouse.ui.components.DocumentDetailVoucherDialog
+import com.bravo.warehouse.ui.components.FeedbackBanner
+import com.bravo.warehouse.ui.components.OnyxSectionCard
+import com.bravo.warehouse.ui.components.OnyxSectionHeader
+import com.bravo.warehouse.ui.components.onyxFilterChipColors
+import com.bravo.warehouse.ui.components.rememberSingleDocumentPdfController
+import com.bravo.warehouse.ui.theme.BravoTheme
 import com.bravo.warehouse.util.DateTimeUtils
 import com.bravo.warehouse.util.ReportExportUtils
+import kotlinx.coroutines.launch
 import java.io.File
 
-private val ReportNavy = Color(0xFF082F68)
-private val ReportRed = Color(0xFFE5242A)
-private val ReportBackground = Color(0xFFF3F6FC)
-private val ReportText = Color(0xFF102B50)
-private val ReportMuted = Color(0xFF526783)
-private val ReportBorder = Color(0xFFB7C8DF)
+private enum class ReportKind(val label: String) {
+    BALANCES("أرصدة المخزون"),
+    ITEM_LEDGER("حركة صنف"),
+    SUPPLY("تقرير الوارد"),
+    DISPATCH("تقرير المنصرف"),
+    TRANSFERS("تقرير التحويلات"),
+    RETURNS("تقرير المرتجعات"),
+    STOCKTAKING("تقرير الجرد"),
+    LOW_STOCK("منخفضة المخزون"),
+    STAGNANT("الأصناف الراكدة")
+}
 
-@Composable
-fun ReportsScreen(
-    itemRepository: ItemRepository,
-    warehouseRepository: WarehouseRepository,
-    movementRepository: StockMovementRepository,
-    transferRepository: TransferRepository,
-    onBack: () -> Unit
+private data class ReportRowEntry(
+    val values: List<String>,
+    val documentId: Long? = null
+)
+
+private data class BuiltReport(
+    val title: String,
+    val subtitle: String,
+    val headers: List<String>,
+    val rowEntries: List<ReportRowEntry>,
+    val exportRows: List<List<String>> = rowEntries.map { it.values }
 ) {
-    val context = LocalContext.current
-
-    var pendingSaveFile by remember {
-        mutableStateOf<File?>(null)
-    }
-
-    val pdfSaveLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/pdf")
-    ) { uri ->
-        val file = pendingSaveFile
-
-        if (uri != null && file != null) {
-            try {
-                ReportExportUtils.saveToUri(context, file, uri)
-
-                Toast.makeText(
-                    context,
-                    "تم حفظ ملف PDF بنجاح",
-                    Toast.LENGTH_SHORT
-                ).show()
-            } catch (e: Exception) {
-                Toast.makeText(
-                    context,
-                    "فشل حفظ PDF: ${e.message}",
-                    Toast.LENGTH_LONG
-                ).show()
-            }
-        }
-
-        pendingSaveFile = null
-    }
-
-    val excelSaveLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument(
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-        )
-    ) { uri ->
-        val file = pendingSaveFile
-
-        if (uri != null && file != null) {
-            try {
-                ReportExportUtils.saveToUri(context, file, uri)
-
-                Toast.makeText(
-                    context,
-                    "تم حفظ ملف Excel بنجاح",
-                    Toast.LENGTH_SHORT
-                ).show()
-            } catch (e: Exception) {
-                Toast.makeText(
-                    context,
-                    "فشل حفظ Excel: ${e.message}",
-                    Toast.LENGTH_LONG
-                ).show()
-            }
-        }
-
-        pendingSaveFile = null
-    }
-
-    val items by itemRepository.getAllItemsIncludingInactive()
-        .collectAsState(initial = emptyList())
-
-    val warehouses by warehouseRepository.getAllWarehousesIncludingInactive()
-        .collectAsState(initial = emptyList())
-
-    val movements by movementRepository.getAllMovements()
-        .collectAsState(initial = emptyList())
-
-    val transfers by transferRepository.getAllTransfers()
-        .collectAsState(initial = emptyList())
-
-    var selectedReport by remember { mutableStateOf<String?>(null) }
-    var searchText by remember { mutableStateOf("") }
-
-    var selectedWarehouseId by remember {
-        mutableStateOf<Long?>(null)
-    }
-
-    var warehouseMenuExpanded by remember {
-        mutableStateOf(false)
-    }
-
-    val approved = movements
-        .filter { it.isApproved }
-        .sortedByDescending { it.movementDate }
-
-    val approvedTransfers = transfers
-        .filter { it.isApproved }
-        .sortedByDescending { it.transferDate }
-
-    val selectedWarehouse = warehouses.firstOrNull {
-        it.id == selectedWarehouseId
-    }
-
-    val incomingTypes = listOf("IN", "RETURN_IN", "ADJUSTMENT_IN")
-    val outgoingTypes = listOf("OUT", "RETURN_OUT", "ADJUSTMENT_OUT")
-
-    val reportButtons = listOf(
-        "أرصدة الأصناف" to "📦",
-        "تقرير الوارد" to "📥",
-        "تقرير المنصرف" to "📤",
-        "تقرير التحويلات" to "🔄",
-        "تقرير المرتجعات" to "↩️",
-        "تقرير الجرد" to "📋",
-        "كشف حركة صنف" to "🔎"
-    )
-
-    val exportHeaders = when (selectedReport) {
-        "أرصدة الأصناف" -> listOf(
-            "رمز الصنف",
-            "اسم الصنف",
-            "المخزن",
-            "الوارد",
-            "المنصرف",
-            "الرصيد",
-            "الوحدة",
-            "حالة الصنف"
-        )
-
-        "تقرير التحويلات" -> listOf(
-            "رقم التحويل",
-            "الصنف",
-            "رمز الصنف",
-            "من المخزن",
-            "إلى المخزن",
-            "الكمية",
-            "الوحدة",
-            "التاريخ",
-            "الملاحظات"
-        )
-
-        else -> listOf(
-            "الصنف",
-            "رمز الصنف",
-            "رقم المستند",
-            "نوع الحركة",
-            "المخزن",
-            "الكمية",
-            "الوحدة",
-            "التاريخ",
-            "الملاحظات"
-        )
-    }
-
-    val exportRows: List<List<String>> = when (selectedReport) {
-
-        "أرصدة الأصناف" -> {
-            items.filter { item ->
-                searchText.isBlank() ||
-                    item.itemName.contains(searchText, true) ||
-                    item.itemCode.contains(searchText, true)
-            }.flatMap { item ->
-                warehouses.filter { warehouse ->
-                    selectedWarehouseId == null ||
-                        warehouse.id == selectedWarehouseId
-                }.map { warehouse ->
-
-                    val itemMovements = approved.filter {
-                        it.itemId == item.id &&
-                            it.warehouseId == warehouse.id
-                    }
-
-                    val incoming = itemMovements
-                        .filter { it.movementType in incomingTypes }
-                        .sumOf { it.quantity }
-
-                    val outgoing = itemMovements
-                        .filter { it.movementType in outgoingTypes }
-                        .sumOf { it.quantity }
-
-                    listOf(
-                        item.itemCode,
-                        item.itemName,
-                        warehouse.warehouseName,
-                        incoming.toString(),
-                        outgoing.toString(),
-                        (incoming - outgoing).toString(),
-                        item.unit,
-                        if (item.isActive) "نشط" else "متوقف"
-                    )
-                }
-            }
-        }
-
-        "تقرير التحويلات" -> {
-            approvedTransfers.filter { transfer ->
-                val item = items.firstOrNull {
-                    it.id == transfer.itemId
-                }
-
-                val matchesWarehouse =
-                    selectedWarehouseId == null ||
-                        transfer.sourceWarehouseId == selectedWarehouseId ||
-                        transfer.destinationWarehouseId == selectedWarehouseId
-
-                val matchesSearch =
-                    searchText.isBlank() ||
-                        transfer.transferNumber.contains(searchText, true) ||
-                        (item?.itemName?.contains(searchText, true) == true) ||
-                        (item?.itemCode?.contains(searchText, true) == true)
-
-                matchesWarehouse && matchesSearch
-            }.map { transfer ->
-                val item = items.firstOrNull {
-                    it.id == transfer.itemId
-                }
-
-                val source = warehouses.firstOrNull {
-                    it.id == transfer.sourceWarehouseId
-                }
-
-                val destination = warehouses.firstOrNull {
-                    it.id == transfer.destinationWarehouseId
-                }
-
-                listOf(
-                    transfer.transferNumber,
-                    item?.itemName ?: "غير معروف",
-                    item?.itemCode ?: "",
-                    source?.warehouseName ?: "غير معروف",
-                    destination?.warehouseName ?: "غير معروف",
-                    transfer.quantity.toString(),
-                    item?.unit ?: "",
-                    DateTimeUtils.formatDateTime(context, transfer.transferDate),
-                    transfer.notes
-                )
-            }
-        }
-
-        "تقرير الوارد",
-        "تقرير المنصرف",
-        "تقرير المرتجعات",
-        "تقرير الجرد",
-        "كشف حركة صنف" -> {
-            approved.filter { movement ->
-                val item = items.firstOrNull {
-                    it.id == movement.itemId
-                }
-
-                val matchesWarehouse =
-                    selectedWarehouseId == null ||
-                        movement.warehouseId == selectedWarehouseId
-
-                val matchesSearch =
-                    searchText.isBlank() ||
-                        (item?.itemName?.contains(searchText, true) == true) ||
-                        (item?.itemCode?.contains(searchText, true) == true) ||
-                        movement.documentNumber.contains(searchText, true)
-
-                val matchesReport = when (selectedReport) {
-                    "تقرير الوارد" -> movement.movementType == "IN"
-                    "تقرير المنصرف" -> movement.movementType == "OUT"
-
-                    "تقرير المرتجعات" ->
-                        movement.movementType in listOf(
-                            "RETURN_IN",
-                            "RETURN_OUT"
-                        )
-
-                    "تقرير الجرد" ->
-                        movement.movementType in listOf(
-                            "ADJUSTMENT_IN",
-                            "ADJUSTMENT_OUT"
-                        )
-
-                    "كشف حركة صنف" -> true
-                    else -> false
-                }
-
-                val hasSearchForItem =
-                    selectedReport != "كشف حركة صنف" ||
-                        searchText.isNotBlank()
-
-                matchesWarehouse &&
-                    matchesSearch &&
-                    matchesReport &&
-                    hasSearchForItem
-            }.map { movement ->
-                val item = items.firstOrNull {
-                    it.id == movement.itemId
-                }
-
-                val warehouse = warehouses.firstOrNull {
-                    it.id == movement.warehouseId
-                }
-
-                val typeName = when (movement.movementType) {
-                    "IN" -> "وارد"
-                    "OUT" -> "منصرف"
-                    "RETURN_IN" -> "مرتجع للمخزن"
-                    "RETURN_OUT" -> "مرتجع من المخزن"
-                    "ADJUSTMENT_IN" -> "زيادة جرد"
-                    "ADJUSTMENT_OUT" -> "عجز جرد"
-                    else -> movement.movementType
-                }
-
-                listOf(
-                    item?.itemName ?: "غير معروف",
-                    item?.itemCode ?: "",
-                    movement.documentNumber,
-                    typeName,
-                    warehouse?.warehouseName ?: "غير معروف",
-                    movement.quantity.toString(),
-                    item?.unit ?: "",
-                    DateTimeUtils.formatDateTime(
-                        context,
-                        movement.movementDate
-                    ),
-                    movement.notes
-                )
-            }
-        }
-
-        else -> emptyList()
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(ReportBackground)
-            .padding(16.dp)
-    ) {
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            TextButton(
-                onClick = {
-                    if (selectedReport != null) {
-                        selectedReport = null
-                        searchText = ""
-                        selectedWarehouseId = null
-                    } else {
-                        onBack()
-                    }
-                }
-            ) {
-                Text(
-                    "رجوع",
-                    color = ReportRed,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-
-            Text(
-                text = selectedReport ?: "التقارير المخزنية",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                color = ReportNavy
-            )
-        }
-
-        HorizontalDivider(color = ReportBorder)
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        if (selectedReport == null) {
-
-            Text(
-                "اختر التقرير المطلوب",
-                style = MaterialTheme.typography.titleMedium,
-                color = ReportNavy,
-                fontWeight = FontWeight.Bold
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            reportButtons.chunked(2).forEach { rowItems ->
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    rowItems.forEach { report ->
-
-                        Card(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(115.dp)
-                                .clickable {
-                                    selectedReport = report.first
-                                },
-                            shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = Color.White
-                            ),
-                            border = BorderStroke(1.dp, ReportBorder),
-                            elevation = CardDefaults.cardElevation(
-                                defaultElevation = 2.dp
-                            )
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(8.dp),
-                                verticalArrangement = Arrangement.Center,
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Text(
-                                    report.second,
-                                    style = MaterialTheme.typography.headlineMedium
-                                )
-
-                                Spacer(modifier = Modifier.height(8.dp))
-
-                                Text(
-                                    report.first,
-                                    fontWeight = FontWeight.Bold,
-                                    color = ReportNavy,
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-                            }
-                        }
-                    }
-
-                    if (rowItems.size == 1) {
-                        Spacer(modifier = Modifier.weight(1f))
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-            }
-
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = ReportNavy
-                ),
-                elevation = CardDefaults.cardElevation(
-                    defaultElevation = 3.dp
-                )
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-
-                    Text(
-                        "ملخص المخزون",
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                        style = MaterialTheme.typography.titleMedium
-                    )
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    Text("جميع الأصناف: ${items.size}", color = Color.White)
-                    Text(
-                        "الأصناف النشطة: ${items.count { it.isActive }}",
-                        color = Color.White
-                    )
-                    Text(
-                        "الأصناف المتوقفة: ${items.count { !it.isActive }}",
-                        color = Color.White
-                    )
-
-                    Spacer(modifier = Modifier.height(6.dp))
-                    HorizontalDivider(color = Color.White.copy(alpha = 0.3f))
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    Text("جميع المخازن: ${warehouses.size}", color = Color.White)
-                    Text(
-                        "المخازن النشطة: ${warehouses.count { it.isActive }}",
-                        color = Color.White
-                    )
-                    Text(
-                        "المخازن المتوقفة: ${warehouses.count { !it.isActive }}",
-                        color = Color.White
-                    )
-
-                    Spacer(modifier = Modifier.height(6.dp))
-                    HorizontalDivider(color = Color.White.copy(alpha = 0.3f))
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    Text("الحركات المعتمدة: ${approved.size}", color = Color.White)
-                    Text(
-                        "التحويلات المعتمدة: ${approvedTransfers.size}",
-                        color = Color.White
-                    )
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    Text(
-                        "تاريخ التقرير: ${
-                            DateTimeUtils.formatDateTime(
-                                context,
-                                System.currentTimeMillis()
-                            )
-                        }",
-                        color = Color.White.copy(alpha = 0.85f),
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-            }
-
-        } else {
-
-            Text(
-                "تصفية حسب المخزن",
-                color = ReportNavy,
-                fontWeight = FontWeight.Bold
-            )
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            Box(modifier = Modifier.fillMaxWidth()) {
-
-                OutlinedButton(
-                    onClick = {
-                        warehouseMenuExpanded = true
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = ReportNavy
-                    )
-                ) {
-                    Text(
-                        selectedWarehouse?.let {
-                            it.warehouseName +
-                                if (it.isActive) " (نشط)" else " (متوقف)"
-                        } ?: "جميع المخازن"
-                    )
-                }
-
-                DropdownMenu(
-                    expanded = warehouseMenuExpanded,
-                    onDismissRequest = {
-                        warehouseMenuExpanded = false
-                    }
-                ) {
-
-                    DropdownMenuItem(
-                        text = {
-                            Text("جميع المخازن", color = ReportText)
-                        },
-                        onClick = {
-                            selectedWarehouseId = null
-                            warehouseMenuExpanded = false
-                        }
-                    )
-
-                    warehouses.forEach { warehouse ->
-
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    warehouse.warehouseName +
-                                        if (warehouse.isActive) {
-                                            " (نشط)"
-                                        } else {
-                                            " (متوقف)"
-                                        },
-                                    color = ReportText
-                                )
-                            },
-                            onClick = {
-                                selectedWarehouseId = warehouse.id
-                                warehouseMenuExpanded = false
-                            }
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            OutlinedTextField(
-                value = searchText,
-                onValueChange = {
-                    searchText = it
-                },
-                label = {
-                    Text("بحث باسم الصنف أو رقمه أو رقم المستند")
-                },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = ReportText,
-                    unfocusedTextColor = ReportText,
-                    focusedBorderColor = ReportNavy,
-                    unfocusedBorderColor = ReportBorder,
-                    focusedLabelColor = ReportNavy,
-                    unfocusedLabelColor = ReportMuted,
-                    cursorColor = ReportRed
-                )
-            )
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // أزرار المعاينة والطباعة والتصدير
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-
-                Button(
-                    onClick = {
-                        if (exportRows.isEmpty()) {
-                            Toast.makeText(
-                                context,
-                                "لا توجد بيانات لمعاينتها",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        } else {
-                            try {
-                                val file = ReportExportUtils.createPdf(
-                                    context,
-                                    selectedReport ?: "التقرير المخزني",
-                                    exportHeaders,
-                                    exportRows
-                                )
-
-                                ReportExportUtils.previewPdf(context, file)
-
-                            } catch (e: Exception) {
-                                Toast.makeText(
-                                    context,
-                                    "تعذرت معاينة PDF: ${e.message}",
-                                    Toast.LENGTH_LONG
-                                ).show()
-                            }
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(
-                        horizontal = 4.dp,
-                        vertical = 10.dp
-                    ),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = ReportNavy
-                    )
-                ) {
-                    Text(
-                        "معاينة PDF",
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                }
-
-                Button(
-                    onClick = {
-                        if (exportRows.isEmpty()) {
-                            Toast.makeText(
-                                context,
-                                "لا توجد بيانات للطباعة",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        } else {
-                            try {
-                                val file = ReportExportUtils.createPdf(
-                                    context,
-                                    selectedReport ?: "التقرير المخزني",
-                                    exportHeaders,
-                                    exportRows
-                                )
-
-                                ReportExportUtils.printPdf(context, file)
-
-                            } catch (e: Exception) {
-                                Toast.makeText(
-                                    context,
-                                    "تعذرت الطباعة: ${e.message}",
-                                    Toast.LENGTH_LONG
-                                ).show()
-                            }
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(
-                        horizontal = 4.dp,
-                        vertical = 10.dp
-                    ),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = ReportRed
-                    )
-                ) {
-                    Text(
-                        "طباعة",
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                }
-
-                Button(
-                    onClick = {
-                        if (exportRows.isEmpty()) {
-                            Toast.makeText(
-                                context,
-                                "لا توجد بيانات لتصديرها",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        } else {
-                            try {
-                                val file = ReportExportUtils.createPdf(
-                                    context,
-                                    selectedReport ?: "التقرير المخزني",
-                                    exportHeaders,
-                                    exportRows
-                                )
-
-                                ReportExportUtils.shareFile(context, file)
-
-                            } catch (e: Exception) {
-                                Toast.makeText(
-                                    context,
-                                    "تعذر إنشاء PDF: ${e.message}",
-                                    Toast.LENGTH_LONG
-                                ).show()
-                            }
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(
-                        horizontal = 4.dp,
-                        vertical = 10.dp
-                    ),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = ReportNavy
-                    )
-                ) {
-                    Text(
-                        "تصدير PDF",
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                }
-
-                Button(
-                    onClick = {
-                        if (exportRows.isEmpty()) {
-                            Toast.makeText(
-                                context,
-                                "لا توجد بيانات لتصديرها",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        } else {
-                            try {
-                                val file = ReportExportUtils.createExcel(
-                                    context,
-                                    selectedReport ?: "التقرير المخزني",
-                                    exportHeaders,
-                                    exportRows
-                                )
-
-                                ReportExportUtils.shareFile(context, file)
-
-                            } catch (e: Exception) {
-                                Toast.makeText(
-                                    context,
-                                    "تعذر إنشاء Excel: ${e.message}",
-                                    Toast.LENGTH_LONG
-                                ).show()
-                            }
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(
-                        horizontal = 4.dp,
-                        vertical = 10.dp
-                    ),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = ReportNavy
-                    )
-                ) {
-                    Text(
-                        "تصدير Excel",
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // أزرار الحفظ المباشر في الهاتف
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-
-                Button(
-                    onClick = {
-                        if (exportRows.isEmpty()) {
-                            Toast.makeText(
-                                context,
-                                "لا توجد بيانات لحفظها",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        } else {
-                            try {
-                                val file = ReportExportUtils.createPdf(
-                                    context,
-                                    selectedReport ?: "التقرير المخزني",
-                                    exportHeaders,
-                                    exportRows
-                                )
-
-                                pendingSaveFile = file
-
-                                pdfSaveLauncher.launch(
-                                    "${file.nameWithoutExtension}.pdf"
-                                )
-
-                            } catch (e: Exception) {
-                                pendingSaveFile = null
-
-                                Toast.makeText(
-                                    context,
-                                    "تعذر تجهيز PDF: ${e.message}",
-                                    Toast.LENGTH_LONG
-                                ).show()
-                            }
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = ReportRed
-                    )
-                ) {
-                    Text(
-                        "حفظ PDF",
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
-                Button(
-                    onClick = {
-                        if (exportRows.isEmpty()) {
-                            Toast.makeText(
-                                context,
-                                "لا توجد بيانات لحفظها",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        } else {
-                            try {
-                                val file = ReportExportUtils.createExcel(
-                                    context,
-                                    selectedReport ?: "التقرير المخزني",
-                                    exportHeaders,
-                                    exportRows
-                                )
-
-                                pendingSaveFile = file
-
-                                excelSaveLauncher.launch(
-                                    "${file.nameWithoutExtension}.xlsx"
-                                )
-
-                            } catch (e: Exception) {
-                                pendingSaveFile = null
-
-                                Toast.makeText(
-                                    context,
-                                    "تعذر تجهيز Excel: ${e.message}",
-                                    Toast.LENGTH_LONG
-                                ).show()
-                            }
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = ReportNavy
-                    )
-                ) {
-                    Text(
-                        "حفظ Excel",
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            when (selectedReport) {
-
-                "أرصدة الأصناف" -> {
-
-                    val filteredItems = items.filter {
-                        searchText.isBlank() ||
-                            it.itemName.contains(searchText, true) ||
-                            it.itemCode.contains(searchText, true)
-                    }
-
-                    val balanceRows = filteredItems.flatMap { item ->
-
-                        warehouses
-                            .filter { warehouse ->
-                                selectedWarehouseId == null ||
-                                    warehouse.id == selectedWarehouseId
-                            }
-                            .map { warehouse ->
-
-                                val itemMovements = approved.filter {
-                                    it.itemId == item.id &&
-                                        it.warehouseId == warehouse.id
-                                }
-
-                                val incoming = itemMovements
-                                    .filter {
-                                        it.movementType in incomingTypes
-                                    }
-                                    .sumOf { it.quantity }
-
-                                val outgoing = itemMovements
-                                    .filter {
-                                        it.movementType in outgoingTypes
-                                    }
-                                    .sumOf { it.quantity }
-
-                                Triple(
-                                    item,
-                                    warehouse,
-                                    Triple(
-                                        incoming,
-                                        outgoing,
-                                        incoming - outgoing
-                                    )
-                                )
-                            }
-                    }
-
-                    if (balanceRows.isEmpty()) {
-                        Text("لا توجد أرصدة مطابقة.", color = ReportMuted)
-                    }
-
-                    LazyColumn(
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        lazyItems(balanceRows) { row ->
-
-                            val item = row.first
-                            val warehouse = row.second
-                            val incoming = row.third.first
-                            val outgoing = row.third.second
-                            val balance = row.third.third
-
-                            ReportCard(
-                                title = "${item.itemCode} - ${item.itemName}",
-                                lines = listOf(
-                                    "حالة الصنف: ${
-                                        if (item.isActive) "نشط" else "متوقف"
-                                    }",
-                                    "المخزن: ${warehouse.warehouseName}",
-                                    "حالة المخزن: ${
-                                        if (warehouse.isActive) "نشط" else "متوقف"
-                                    }",
-                                    "الوارد: $incoming ${item.unit}",
-                                    "المنصرف: $outgoing ${item.unit}",
-                                    "الرصيد: $balance ${item.unit}"
-                                )
-                            )
-                        }
-                    }
-                }
-
-                "تقرير التحويلات" -> {
-
-                    val filteredTransfers = approvedTransfers.filter { transfer ->
-
-                        val item = items.firstOrNull {
-                            it.id == transfer.itemId
-                        }
-
-                        val matchesWarehouse =
-                            selectedWarehouseId == null ||
-                                transfer.sourceWarehouseId == selectedWarehouseId ||
-                                transfer.destinationWarehouseId == selectedWarehouseId
-
-                        val matchesSearch =
-                            searchText.isBlank() ||
-                                transfer.transferNumber.contains(searchText, true) ||
-                                (item?.itemName?.contains(searchText, true) == true) ||
-                                (item?.itemCode?.contains(searchText, true) == true)
-
-                        matchesWarehouse && matchesSearch
-                    }
-
-                    if (filteredTransfers.isEmpty()) {
-                        Text("لا توجد تحويلات مطابقة.", color = ReportMuted)
-                    }
-
-                    LazyColumn(
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        lazyItems(filteredTransfers) { transfer ->
-
-                            val item = items.firstOrNull {
-                                it.id == transfer.itemId
-                            }
-
-                            val source = warehouses.firstOrNull {
-                                it.id == transfer.sourceWarehouseId
-                            }
-
-                            val destination = warehouses.firstOrNull {
-                                it.id == transfer.destinationWarehouseId
-                            }
-
-                            ReportCard(
-                                title = "تحويل رقم: ${transfer.transferNumber}",
-                                lines = listOf(
-                                    "الصنف: ${item?.itemName ?: "غير معروف"}",
-                                    "حالة الصنف: ${
-                                        item?.let {
-                                            if (it.isActive) "نشط" else "متوقف"
-                                        } ?: "غير معروف"
-                                    }",
-                                    "من المخزن: ${source?.warehouseName ?: "غير معروف"}",
-                                    "إلى المخزن: ${destination?.warehouseName ?: "غير معروف"}",
-                                    "الكمية: ${transfer.quantity} ${item?.unit ?: ""}",
-                                    "التاريخ: ${
-                                        DateTimeUtils.formatDateTime(
-                                            context,
-                                            transfer.transferDate
-                                        )
-                                    }",
-                                    "الحالة: معتمد",
-                                    "الملاحظات: ${transfer.notes}"
-                                )
-                            )
-                        }
-                    }
-                }
-
-                "تقرير الوارد",
-                "تقرير المنصرف",
-                "تقرير المرتجعات",
-                "تقرير الجرد",
-                "كشف حركة صنف" -> {
-
-                    val filtered = if (
-                        selectedReport == "كشف حركة صنف" &&
-                        searchText.isBlank()
-                    ) {
-                        emptyList()
-                    } else {
-
-                        approved.filter { movement ->
-
-                            val item = items.firstOrNull {
-                                it.id == movement.itemId
-                            }
-
-                            val matchesWarehouse =
-                                selectedWarehouseId == null ||
-                                    movement.warehouseId == selectedWarehouseId
-
-                            val matchesSearch =
-                                searchText.isBlank() ||
-                                    (item?.itemName?.contains(searchText, true) == true) ||
-                                    (item?.itemCode?.contains(searchText, true) == true) ||
-                                    movement.documentNumber.contains(searchText, true)
-
-                            val matchesReport = when (selectedReport) {
-
-                                "تقرير الوارد" ->
-                                    movement.movementType == "IN"
-
-                                "تقرير المنصرف" ->
-                                    movement.movementType == "OUT"
-
-                                "تقرير المرتجعات" ->
-                                    movement.movementType in listOf(
-                                        "RETURN_IN",
-                                        "RETURN_OUT"
-                                    )
-
-                                "تقرير الجرد" ->
-                                    movement.movementType in listOf(
-                                        "ADJUSTMENT_IN",
-                                        "ADJUSTMENT_OUT"
-                                    )
-
-                                "كشف حركة صنف" -> true
-
-                                else -> false
-                            }
-
-                            matchesWarehouse &&
-                                matchesSearch &&
-                                matchesReport
-                        }
-                    }
-
-                    if (
-                        selectedReport == "كشف حركة صنف" &&
-                        searchText.isBlank()
-                    ) {
-                        Text(
-                            "ابحث باسم الصنف أو رقمه لعرض حركته.",
-                            color = ReportMuted
-                        )
-                    } else if (filtered.isEmpty()) {
-                        Text("لا توجد حركات مطابقة.", color = ReportMuted)
-                    }
-
-                    LazyColumn(
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        lazyItems(filtered) { movement ->
-
-                            val item = items.firstOrNull {
-                                it.id == movement.itemId
-                            }
-
-                            val warehouse = warehouses.firstOrNull {
-                                it.id == movement.warehouseId
-                            }
-
-                            val typeName = when (movement.movementType) {
-                                "IN" -> "وارد"
-                                "OUT" -> "منصرف"
-                                "RETURN_IN" -> "مرتجع للمخزن"
-                                "RETURN_OUT" -> "مرتجع من المخزن"
-                                "ADJUSTMENT_IN" -> "زيادة جرد"
-                                "ADJUSTMENT_OUT" -> "عجز جرد"
-                                else -> movement.movementType
-                            }
-
-                            ReportCard(
-                                title = item?.itemName ?: "صنف غير معروف",
-                                lines = listOf(
-                                    "رمز الصنف: ${item?.itemCode ?: "غير معروف"}",
-                                    "حالة الصنف: ${
-                                        item?.let {
-                                            if (it.isActive) "نشط" else "متوقف"
-                                        } ?: "غير معروف"
-                                    }",
-                                    "رقم المستند: ${movement.documentNumber}",
-                                    "نوع الحركة: $typeName",
-                                    "المخزن: ${warehouse?.warehouseName ?: "غير معروف"}",
-                                    "حالة المخزن: ${
-                                        warehouse?.let {
-                                            if (it.isActive) "نشط" else "متوقف"
-                                        } ?: "غير معروف"
-                                    }",
-                                    "الكمية: ${movement.quantity} ${item?.unit ?: ""}",
-                                    "التاريخ: ${
-                                        DateTimeUtils.formatDateTime(
-                                            context,
-                                            movement.movementDate
-                                        )
-                                    }",
-                                    "الملاحظات: ${movement.notes}"
-                                )
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
+    val rows: List<List<String>> = rowEntries.map { it.values }
 }
 
 @Composable
-private fun ReportCard(
-    title: String,
-    lines: List<String>
+fun ReportsScreen(
+    items: List<ItemEntity>,
+    warehouses: List<WarehouseEntity>,
+    balances: List<ItemWarehouseBalanceTuple>,
+    movements: List<StockMovementEntity>,
+    documents: List<DocumentWithLines>,
+    settings: FactorySettingsEntity,
+    activeUser: UserEntity,
+    onBack: () -> Unit
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = Color.White
-        ),
-        border = BorderStroke(1.dp, ReportBorder),
-        elevation = CardDefaults.cardElevation(
-            defaultElevation = 2.dp
-        )
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp)
-        ) {
-            Text(
-                title,
-                fontWeight = FontWeight.Bold,
-                color = ReportNavy,
-                style = MaterialTheme.typography.titleMedium
-            )
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val colors = BravoTheme.colors
 
-            Spacer(modifier = Modifier.height(6.dp))
+    var selectedKind by remember { mutableStateOf(ReportKind.BALANCES) }
+    var selectedWarehouse by remember { mutableStateOf<WarehouseEntity?>(null) }
+    var selectedItem by remember { mutableStateOf<ItemEntity?>(null) }
+    var fromDate by remember { mutableStateOf<Long?>(null) }
+    var toDate by remember { mutableStateOf<Long?>(null) }
+    var searchQuery by remember { mutableStateOf("") }
 
-            lines.forEach { line ->
-                Text(
-                    line,
-                    color = ReportText,
-                    style = MaterialTheme.typography.bodyMedium
-                )
+    var isExporting by remember { mutableStateOf(false) }
+    var pendingSaveFile by remember { mutableStateOf<File?>(null) }
+    var lastPdfFile by remember { mutableStateOf<File?>(null) }
+    var feedback by remember { mutableStateOf("") }
+    var feedbackError by remember { mutableStateOf(false) }
+
+    val savePdfLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        val file = pendingSaveFile
+        if (uri != null && file != null) {
+            scope.launch {
+                try {
+                    ReportExportUtils.saveToUri(context, file, uri)
+                    feedback = "تم حفظ ملف PDF بنجاح"
+                    feedbackError = false
+                } catch (e: Exception) {
+                    feedback = e.message ?: "تعذر حفظ الملف"
+                    feedbackError = true
+                }
             }
+        }
+        pendingSaveFile = null
+    }
+
+    val saveExcelLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    ) { uri ->
+        val file = pendingSaveFile
+        if (uri != null && file != null) {
+            scope.launch {
+                try {
+                    ReportExportUtils.saveToUri(context, file, uri)
+                    feedback = "تم حفظ ملف Excel بنجاح"
+                    feedbackError = false
+                } catch (e: Exception) {
+                    feedback = e.message ?: "تعذر حفظ الملف"
+                    feedbackError = true
+                }
+            }
+        }
+        pendingSaveFile = null
+    }
+
+    val itemMap = remember(items) { items.associateBy { it.id } }
+    val warehouseMap = remember(warehouses) { warehouses.associateBy { it.id } }
+    val docMap = remember(documents) { documents.associateBy { it.document.id } }
+    var activeDetailDoc by remember { mutableStateOf<DocumentWithLines?>(null) }
+
+    val singleDocPdfController = rememberSingleDocumentPdfController(
+        itemMap = itemMap,
+        warehouseMap = warehouseMap,
+        settings = settings,
+        activeUser = activeUser,
+        onFeedback = { msg, err ->
+            feedback = msg
+            feedbackError = err
+        }
+    )
+
+    val builtReport = remember(
+        selectedKind, selectedWarehouse, selectedItem, fromDate, toDate, searchQuery,
+        items, warehouses, balances, movements, documents, settings
+    ) {
+        buildReportData(
+            kind = selectedKind,
+            warehouseFilter = selectedWarehouse,
+            itemFilter = selectedItem,
+            fromDate = fromDate,
+            toDate = toDate,
+            searchQuery = searchQuery,
+            items = items,
+            itemMap = itemMap,
+            warehouseMap = warehouseMap,
+            balances = balances,
+            movements = movements,
+            documents = documents,
+            settings = settings
+        )
+    }
+
+    LaunchedEffect(builtReport) { lastPdfFile = null }
+
+    fun runExport(action: suspend () -> Unit) {
+        if (!activeUser.canExportReports) {
+            feedback = "ليس لديك صلاحية تصدير وطباعة التقارير"
+            feedbackError = true
+            return
+        }
+        if (builtReport.rows.isEmpty()) {
+            feedback = "لا توجد بيانات في التقرير لتصديرها"
+            feedbackError = true
+            return
+        }
+        scope.launch {
+            isExporting = true
+            try {
+                action()
+            } catch (e: Exception) {
+                feedback = e.message ?: "تعذر إنشاء التقرير"
+                feedbackError = true
+            } finally {
+                isExporting = false
+            }
+        }
+    }
+
+    Scaffold(
+        containerColor = colors.background,
+        contentWindowInsets = WindowInsets.safeDrawing,
+        topBar = {
+            BravoTopBar(
+                title = "التقارير والتصدير",
+                subtitle = builtReport.title,
+                onBack = onBack
+            )
+        }
+    ) { padding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+        ) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 920.dp)
+                    .align(Alignment.TopCenter)
+                    .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(top = 12.dp, bottom = 32.dp)
+            ) {
+                if (feedback.isNotBlank()) {
+                    item { FeedbackBanner(feedback, feedbackError) { feedback = "" } }
+                }
+
+                item {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(ReportKind.entries) { kind ->
+                            FilterChip(
+                                selected = selectedKind == kind,
+                                onClick = {
+                                    selectedKind = kind
+                                    lastPdfFile = null
+                                },
+                                label = { Text(kind.label) },
+                                colors = onyxFilterChipColors(),
+                                modifier = Modifier.testTag("report_tab_${kind.name}")
+                            )
+                        }
+                    }
+                }
+
+                item {
+                    OnyxSectionCard(
+                        title = "معايير التصفية والتحديد",
+                        icon = Icons.Default.Search,
+                        accentColor = colors.navyAccent
+                    ) {
+                        BravoSearchField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            label = "تصفية داخل التقرير..."
+                        )
+                        BravoDropdownSelector(
+                            label = "المخزن",
+                            selectedText = selectedWarehouse?.name ?: "جميع المخازن",
+                            options = warehouses,
+                            optionLabel = { "${it.name} (${it.code})" },
+                            onSelect = { selectedWarehouse = it },
+                            includeClearOption = "جميع المخازن",
+                            onClear = { selectedWarehouse = null }
+                        )
+                        BravoDropdownSelector(
+                            label = if (selectedKind == ReportKind.ITEM_LEDGER) "الصنف (موصى به) *" else "الصنف",
+                            selectedText = selectedItem?.let { "${it.code} - ${it.name}" } ?: "جميع الأصناف",
+                            options = items,
+                            optionLabel = { "${it.code} - ${it.name}" },
+                            onSelect = { selectedItem = it },
+                            includeClearOption = "جميع الأصناف",
+                            onClear = { selectedItem = null }
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            BravoDateSelectorField(
+                                label = "من تاريخ",
+                                timestamp = fromDate,
+                                dateFormat = settings.dateFormat,
+                                onDateSelected = { fromDate = it },
+                                onClear = { fromDate = null },
+                                modifier = Modifier.weight(1f)
+                            )
+                            BravoDateSelectorField(
+                                label = "إلى تاريخ",
+                                timestamp = toDate,
+                                dateFormat = settings.dateFormat,
+                                onDateSelected = { toDate = it },
+                                onClear = { toDate = null },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+
+                if (activeUser.canExportReports) {
+                    item {
+                        OnyxSectionCard(
+                            title = "تصدير وطباعة (${builtReport.rows.size} سجل)",
+                            subtitle = "ملفات PDF عربية أو جداول Excel جاهزة للمشاركة",
+                            icon = Icons.Default.PictureAsPdf,
+                            accentColor = colors.red
+                        ) {
+                            if (isExporting) {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = colors.navyAccent)
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    enabled = !isExporting,
+                                    onClick = {
+                                        runExport {
+                                            val pdf = ReportExportUtils.createPdf(
+                                                context = context,
+                                                factoryName = settings.factoryName,
+                                                logoPath = settings.logoPath,
+                                                title = builtReport.title,
+                                                subtitle = builtReport.subtitle,
+                                                headers = builtReport.headers,
+                                                rows = builtReport.exportRows,
+                                                dateFormat = settings.dateFormat,
+                                                timeFormat = settings.timeFormat
+                                            )
+                                            lastPdfFile = pdf
+                                            val opened = ReportExportUtils.previewPdf(context, pdf)
+                                            if (!opened) {
+                                                feedback = "تم إنشاء PDF بنجاح، لا يوجد عارض PDF مثبت — يمكنك الطباعة أو الحفظ."
+                                                feedbackError = false
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("report_preview_pdf_btn"),
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = colors.redButton, contentColor = Color.White)
+                                ) {
+                                    Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("معاينة PDF")
+                                }
+
+                                Button(
+                                    enabled = !isExporting,
+                                    onClick = {
+                                        runExport {
+                                            val pdf = lastPdfFile?.takeIf { it.exists() } ?: ReportExportUtils.createPdf(
+                                                context = context,
+                                                factoryName = settings.factoryName,
+                                                logoPath = settings.logoPath,
+                                                title = builtReport.title,
+                                                subtitle = builtReport.subtitle,
+                                                headers = builtReport.headers,
+                                                rows = builtReport.exportRows,
+                                                dateFormat = settings.dateFormat,
+                                                timeFormat = settings.timeFormat
+                                            ).also { lastPdfFile = it }
+                                            ReportExportUtils.printPdf(context, pdf)
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("report_print_btn"),
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = colors.primaryButton, contentColor = Color.White)
+                                ) {
+                                    Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("طباعة")
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedButton(
+                                    enabled = !isExporting,
+                                    onClick = {
+                                        runExport {
+                                            val pdf = lastPdfFile?.takeIf { it.exists() } ?: ReportExportUtils.createPdf(
+                                                context = context,
+                                                factoryName = settings.factoryName,
+                                                logoPath = settings.logoPath,
+                                                title = builtReport.title,
+                                                subtitle = builtReport.subtitle,
+                                                headers = builtReport.headers,
+                                                rows = builtReport.exportRows,
+                                                dateFormat = settings.dateFormat,
+                                                timeFormat = settings.timeFormat
+                                            ).also { lastPdfFile = it }
+                                            pendingSaveFile = pdf
+                                            savePdfLauncher.launch("${builtReport.title}.pdf")
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, colors.border),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.navyText)
+                                ) {
+                                    Icon(Icons.Default.SaveAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("حفظ PDF")
+                                }
+
+                                OutlinedButton(
+                                    enabled = !isExporting,
+                                    onClick = {
+                                        runExport {
+                                            val xlsx = ReportExportUtils.createExcel(
+                                                context = context,
+                                                factoryName = settings.factoryName,
+                                                title = builtReport.title,
+                                                subtitle = builtReport.subtitle,
+                                                headers = builtReport.headers,
+                                                rows = builtReport.exportRows,
+                                                dateFormat = settings.dateFormat,
+                                                timeFormat = settings.timeFormat
+                                            )
+                                            pendingSaveFile = xlsx
+                                            saveExcelLauncher.launch("${builtReport.title}.xlsx")
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("report_save_excel_btn"),
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, colors.green.copy(alpha = 0.4f)),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.green)
+                                ) {
+                                    Icon(Icons.Default.TableView, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("تصدير Excel")
+                                }
+
+                                IconButton(
+                                    enabled = !isExporting,
+                                    onClick = {
+                                        runExport {
+                                            val pdf = lastPdfFile?.takeIf { it.exists() } ?: ReportExportUtils.createPdf(
+                                                context = context,
+                                                factoryName = settings.factoryName,
+                                                logoPath = settings.logoPath,
+                                                title = builtReport.title,
+                                                subtitle = builtReport.subtitle,
+                                                headers = builtReport.headers,
+                                                rows = builtReport.exportRows,
+                                                dateFormat = settings.dateFormat,
+                                                timeFormat = settings.timeFormat
+                                            ).also { lastPdfFile = it }
+                                            ReportExportUtils.shareFile(context, pdf)
+                                        }
+                                    },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Icon(Icons.Default.Share, contentDescription = "مشاركة PDF", tint = colors.navyAccent)
+                                }
+
+                                IconButton(
+                                    enabled = !isExporting,
+                                    onClick = {
+                                        runExport {
+                                            val xlsx = ReportExportUtils.createExcel(
+                                                context = context,
+                                                factoryName = settings.factoryName,
+                                                title = builtReport.title,
+                                                subtitle = builtReport.subtitle,
+                                                headers = builtReport.headers,
+                                                rows = builtReport.exportRows,
+                                                dateFormat = settings.dateFormat,
+                                                timeFormat = settings.timeFormat
+                                            )
+                                            ReportExportUtils.shareFile(context, xlsx)
+                                        }
+                                    },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Icon(Icons.Default.Share, contentDescription = "مشاركة Excel", tint = colors.green)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    OnyxSectionHeader(title = "نتائج التقرير (${builtReport.rows.size})")
+                }
+
+                if (builtReport.rows.isEmpty()) {
+                    item {
+                        BravoEmptyState(
+                            icon = Icons.Default.Assessment,
+                            title = "لا توجد بيانات لعرضها",
+                            message = "لا توجد سجلات مطابقة لمعايير التقرير المحددة."
+                        )
+                    }
+                } else {
+                    items(builtReport.rowEntries.take(150)) { entry ->
+                        val row = entry.values
+                        val linkedDoc = entry.documentId?.let { docMap[it] }
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(
+                                    if (linkedDoc != null) {
+                                        Modifier.clickable { activeDetailDoc = linkedDoc }
+                                    } else {
+                                        Modifier
+                                    }
+                                ),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = CardDefaults.cardColors(containerColor = colors.surface),
+                            border = BorderStroke(1.dp, colors.border)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(IntrinsicSize.Min)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(4.dp)
+                                        .fillMaxHeight()
+                                        .background(if (linkedDoc != null) colors.red else colors.navyAccent)
+                                )
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    builtReport.headers.forEachIndexed { idx, header ->
+                                        val value = row.getOrNull(idx).orEmpty()
+                                        if (value.isNotBlank()) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Text(header, style = MaterialTheme.typography.labelMedium, color = colors.muted)
+                                                Spacer(Modifier.width(8.dp))
+                                                Text(
+                                                    value,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = colors.navyText,
+                                                    fontWeight = if (idx == 0) FontWeight.Bold else FontWeight.Normal
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (linkedDoc != null) {
+                                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(top = 4.dp))
+                                        Text(
+                                            text = "اضغط لعرض المستند / طباعة / مشاركة PDF",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = colors.red,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    activeDetailDoc?.let { detail ->
+        val docMovements = remember(detail.document.id, movements) {
+            movements.filter { it.documentId == detail.document.id }
+        }
+        DocumentDetailVoucherDialog(
+            detail = detail,
+            movements = docMovements,
+            itemMap = itemMap,
+            warehouseMap = warehouseMap,
+            settings = settings,
+            activeUser = activeUser,
+            isPdfBusy = singleDocPdfController.isBusy,
+            onPreviewAndPrint = singleDocPdfController.openPreviewAndPrint,
+            onSharePdf = singleDocPdfController.sharePdf,
+            onDismiss = { activeDetailDoc = null }
+        )
+    }
+}
+
+private fun buildReportData(
+    kind: ReportKind,
+    warehouseFilter: WarehouseEntity?,
+    itemFilter: ItemEntity?,
+    fromDate: Long?,
+    toDate: Long?,
+    searchQuery: String,
+    items: List<ItemEntity>,
+    itemMap: Map<Long, ItemEntity>,
+    warehouseMap: Map<Long, WarehouseEntity>,
+    balances: List<ItemWarehouseBalanceTuple>,
+    movements: List<StockMovementEntity>,
+    documents: List<DocumentWithLines>,
+    settings: FactorySettingsEntity
+): BuiltReport {
+    val subParts = mutableListOf<String>()
+    warehouseFilter?.let { subParts.add("المخزن: ${it.name}") }
+    itemFilter?.let { subParts.add("الصنف: ${it.name}") }
+    fromDate?.let { subParts.add("من: ${DateTimeUtils.formatDate(it, settings.dateFormat)}") }
+    toDate?.let { subParts.add("إلى: ${DateTimeUtils.formatDate(it, settings.dateFormat)}") }
+    val subtitle = subParts.joinToString(" • ")
+
+    fun inDateRange(ts: Long): Boolean {
+        val afterFrom = fromDate == null || ts >= fromDate
+        val beforeTo = toDate == null || ts <= (toDate + 86_399_999L)
+        return afterFrom && beforeTo
+    }
+
+    fun matchesQuery(vararg fields: String): Boolean =
+        searchQuery.isBlank() || fields.any { it.contains(searchQuery, ignoreCase = true) }
+
+    fun formatQtyUnit(qty: Double, unit: String): String {
+        val clean = if (kotlin.math.abs(qty) < 1e-9) 0.0 else qty
+        val formatted = DateTimeUtils.formatQty(clean)
+        return if (unit.isNotBlank()) "$formatted $unit" else formatted
+    }
+
+    fun unitLabel(unit: String): String =
+        if (unit.isNotBlank()) "الوحدة: $unit" else "بدون وحدة"
+
+    return when (kind) {
+        ReportKind.BALANCES -> {
+            val headers = listOf("الكود", "الصنف", "المخزن", "الوارد", "المنصرف", "الرصيد", "القيمة")
+            val unitTotals = linkedMapOf<String, DoubleArray>() // [incoming, outgoing, balance, value, hasCost(0/1)]
+            var totalStockValue = 0.0
+            var hasAnyCost = false
+            val rows = balances
+                .filter { b ->
+                    (warehouseFilter == null || b.warehouseId == warehouseFilter.id) &&
+                        (itemFilter == null || b.itemId == itemFilter.id)
+                }
+                .mapNotNull { b ->
+                    val item = itemMap[b.itemId] ?: return@mapNotNull null
+                    val wh = warehouseMap[b.warehouseId] ?: return@mapNotNull null
+                    if (!matchesQuery(item.code, item.name, wh.name)) return@mapNotNull null
+                    val unit = item.unit.trim()
+                    val acc = unitTotals.getOrPut(unit) { DoubleArray(5) }
+                    acc[0] += b.incomingQty
+                    acc[1] += b.outgoingQty
+                    acc[2] += b.balance
+                    val cost = item.costPrice
+                    val valStr = cost?.let {
+                        val lineValue = b.balance * it
+                        acc[3] += lineValue
+                        acc[4] = 1.0
+                        totalStockValue += lineValue
+                        hasAnyCost = true
+                        DateTimeUtils.formatCurrency(lineValue, settings.currencySymbol)
+                    } ?: "-"
+                    val values = listOf(
+                        item.code,
+                        item.name,
+                        wh.name,
+                        DateTimeUtils.formatQty(b.incomingQty),
+                        DateTimeUtils.formatQty(b.outgoingQty),
+                        "${DateTimeUtils.formatQty(b.balance)} ${item.unit}",
+                        valStr
+                    )
+                    ReportRowEntry(values = values)
+                }
+            val exportRows = buildList {
+                addAll(rows.map { it.values })
+                if (rows.isNotEmpty()) {
+                    unitTotals.forEach { (unit, acc) ->
+                        add(
+                            listOf(
+                                if (unitTotals.size > 1 && unit.isNotBlank()) "الإجمالي ($unit)" else "الإجمالي",
+                                unitLabel(unit),
+                                "",
+                                formatQtyUnit(acc[0], unit),
+                                formatQtyUnit(acc[1], unit),
+                                formatQtyUnit(acc[2], unit),
+                                if (acc[4] > 0.5) DateTimeUtils.formatCurrency(acc[3], settings.currencySymbol) else "-"
+                            )
+                        )
+                    }
+                    if (unitTotals.size > 1) {
+                        add(
+                            listOf(
+                                "إجمالي قيمة المخزون",
+                                "",
+                                "",
+                                "",
+                                "",
+                                "",
+                                if (hasAnyCost) DateTimeUtils.formatCurrency(totalStockValue, settings.currencySymbol) else "-"
+                            )
+                        )
+                    }
+                }
+            }
+            BuiltReport("تقرير أرصدة المخزون", subtitle, headers, rows, exportRows)
+        }
+
+        ReportKind.ITEM_LEDGER -> {
+            val headers = listOf("التاريخ", "المستند", "الحركة", "الصنف", "المخزن", "الكمية", "الرصيد التراكمي")
+            val chronological = movements
+                .filter { m ->
+                    (warehouseFilter == null || m.warehouseId == warehouseFilter.id) &&
+                        (itemFilter == null || m.itemId == itemFilter.id) &&
+                        inDateRange(m.movementDate)
+                }
+                .sortedWith(compareBy<StockMovementEntity> { it.movementDate }.thenBy { it.id })
+
+            val runningByKey = mutableMapOf<Pair<Long, Long>, Double>()
+            val ledgerTotalsByUnit = linkedMapOf<String, DoubleArray>() // [incoming, outgoing]
+            val rows = chronological.mapNotNull { m ->
+                val item = itemMap[m.itemId]
+                val wh = warehouseMap[m.warehouseId]
+                val key = m.itemId to m.warehouseId
+                val next = (runningByKey[key] ?: 0.0) + MovementType.sign(m.movementType) * m.quantity
+                runningByKey[key] = next
+                if (!matchesQuery(m.documentNumber, item?.name.orEmpty(), wh?.name.orEmpty())) return@mapNotNull null
+                val unit = item?.unit?.trim().orEmpty()
+                val acc = ledgerTotalsByUnit.getOrPut(unit) { DoubleArray(2) }
+                val incoming = MovementType.isIncoming(m.movementType)
+                if (incoming) acc[0] += m.quantity else acc[1] += m.quantity
+                val signedQty = (if (incoming) "+" else "-") + DateTimeUtils.formatQty(m.quantity)
+                ReportRowEntry(
+                    values = listOf(
+                        DateTimeUtils.formatDateTime(m.movementDate, settings.dateFormat, settings.timeFormat),
+                        m.documentNumber,
+                        MovementType.label(m.movementType),
+                        item?.name ?: "#${m.itemId}",
+                        wh?.name ?: "#${m.warehouseId}",
+                        signedQty,
+                        DateTimeUtils.formatQty(next)
+                    ),
+                    documentId = m.documentId
+                )
+            }.reversed()
+            val exportRows = buildList {
+                addAll(rows.map { it.values })
+                if (rows.isNotEmpty()) {
+                    ledgerTotalsByUnit.forEach { (unit, acc) ->
+                        add(
+                            listOf(
+                                "الإجمالي",
+                                "",
+                                "إجمالي الوارد",
+                                unitLabel(unit),
+                                "",
+                                formatQtyUnit(acc[0], unit),
+                                ""
+                            )
+                        )
+                        add(
+                            listOf(
+                                "الإجمالي",
+                                "",
+                                "إجمالي المنصرف",
+                                unitLabel(unit),
+                                "",
+                                formatQtyUnit(acc[1], unit),
+                                ""
+                            )
+                        )
+                    }
+                }
+            }
+            BuiltReport("تقرير حركة صنف", subtitle, headers, rows, exportRows)
+        }
+
+        ReportKind.SUPPLY, ReportKind.DISPATCH, ReportKind.TRANSFERS, ReportKind.RETURNS -> {
+            val targetTypes = when (kind) {
+                ReportKind.SUPPLY -> setOf(DocumentType.SUPPLY)
+                ReportKind.DISPATCH -> setOf(DocumentType.DISPATCH)
+                ReportKind.TRANSFERS -> setOf(DocumentType.TRANSFER)
+                ReportKind.RETURNS -> setOf(DocumentType.RETURN_SUPPLY, DocumentType.RETURN_DISPATCH)
+                else -> emptySet()
+            }
+            val headers = listOf("رقم المستند", "التاريخ", "المخزن", "الجهة / الوجهة", "الصنف", "الكمية", "الحالة")
+            val rows = mutableListOf<ReportRowEntry>()
+            val qtyByUnit = linkedMapOf<String, Double>()
+            val returnSupplyByUnit = linkedMapOf<String, Double>()
+            val returnDispatchByUnit = linkedMapOf<String, Double>()
+            val seenTransferLines = mutableSetOf<Pair<Long, Long>>()
+            documents
+                .filter { dw ->
+                    val d = dw.document
+                    d.documentType in targetTypes &&
+                        d.status == DocumentStatus.APPROVED &&
+                        inDateRange(d.documentDate) &&
+                        (warehouseFilter == null || d.warehouseId == warehouseFilter.id || d.destinationWarehouseId == warehouseFilter.id)
+                }
+                .forEach { dw ->
+                    val d = dw.document
+                    val whName = warehouseMap[d.warehouseId]?.name ?: "#${d.warehouseId}"
+                    val partyOrDest = d.destinationWarehouseId?.let { "إلى: ${warehouseMap[it]?.name ?: "#$it"}" } ?: d.partyName
+                    dw.lines
+                        .filter { l -> itemFilter == null || l.itemId == itemFilter.id }
+                        .forEachIndexed { lineIdx, l ->
+                            val item = itemMap[l.itemId]
+                            if (matchesQuery(d.documentNumber, partyOrDest, item?.name.orEmpty(), whName)) {
+                                rows.add(
+                                    ReportRowEntry(
+                                        values = listOf(
+                                            d.documentNumber,
+                                            DateTimeUtils.formatDate(d.documentDate, settings.dateFormat),
+                                            whName,
+                                            partyOrDest,
+                                            item?.name ?: "#${l.itemId}",
+                                            "${DateTimeUtils.formatQty(l.quantity)} ${item?.unit ?: ""}",
+                                            DocumentStatus.label(d.status)
+                                        ),
+                                        documentId = d.id
+                                    )
+                                )
+                                val unit = item?.unit?.trim().orEmpty()
+                                when (kind) {
+                                    ReportKind.TRANSFERS -> {
+                                        val dedupKey = if (l.id > 0L) (d.id to l.id) else (d.id to -(lineIdx + 1).toLong())
+                                        if (seenTransferLines.add(dedupKey)) {
+                                            qtyByUnit[unit] = (qtyByUnit[unit] ?: 0.0) + l.quantity
+                                        }
+                                    }
+                                    ReportKind.RETURNS -> {
+                                        val targetMap = if (d.documentType == DocumentType.RETURN_SUPPLY) {
+                                            returnSupplyByUnit
+                                        } else {
+                                            returnDispatchByUnit
+                                        }
+                                        targetMap[unit] = (targetMap[unit] ?: 0.0) + l.quantity
+                                    }
+                                    else -> {
+                                        qtyByUnit[unit] = (qtyByUnit[unit] ?: 0.0) + l.quantity
+                                    }
+                                }
+                            }
+                        }
+                }
+            val exportRows = buildList {
+                addAll(rows.map { it.values })
+                if (rows.isNotEmpty()) {
+                    when (kind) {
+                        ReportKind.SUPPLY, ReportKind.DISPATCH, ReportKind.TRANSFERS -> {
+                            val totalTitle = when (kind) {
+                                ReportKind.SUPPLY -> "إجمالي الوارد"
+                                ReportKind.DISPATCH -> "إجمالي المنصرف"
+                                else -> "إجمالي التحويلات"
+                            }
+                            qtyByUnit.forEach { (unit, totalQty) ->
+                                add(listOf("الإجمالي", "", "", totalTitle, unitLabel(unit), formatQtyUnit(totalQty, unit), ""))
+                            }
+                        }
+                        ReportKind.RETURNS -> {
+                            returnSupplyByUnit.forEach { (unit, totalQty) ->
+                                add(listOf("الإجمالي", "", "", "إجمالي مرتجعات التوريد", unitLabel(unit), formatQtyUnit(totalQty, unit), ""))
+                            }
+                            returnDispatchByUnit.forEach { (unit, totalQty) ->
+                                add(listOf("الإجمالي", "", "", "إجمالي مرتجعات الصرف", unitLabel(unit), formatQtyUnit(totalQty, unit), ""))
+                            }
+                        }
+                        else -> Unit
+                    }
+                }
+            }
+            BuiltReport(kind.label, subtitle, headers, rows, exportRows)
+        }
+
+        ReportKind.STOCKTAKING -> {
+            val headers = listOf("رقم الجرد", "التاريخ", "المخزن", "الصنف", "الدفتري", "الفعلي", "الفرق")
+            val rows = mutableListOf<ReportRowEntry>()
+            documents
+                .filter { dw ->
+                    val d = dw.document
+                    d.documentType == DocumentType.STOCKTAKING &&
+                        d.status == DocumentStatus.APPROVED &&
+                        inDateRange(d.documentDate) &&
+                        (warehouseFilter == null || d.warehouseId == warehouseFilter.id)
+                }
+                .forEach { dw ->
+                    val d = dw.document
+                    val whName = warehouseMap[d.warehouseId]?.name ?: "#${d.warehouseId}"
+                    dw.lines
+                        .filter { l -> itemFilter == null || l.itemId == itemFilter.id }
+                        .forEach { l ->
+                            val item = itemMap[l.itemId]
+                            val sys = l.systemQuantity ?: 0.0
+                            val act = l.actualQuantity ?: l.quantity
+                            val diff = act - sys
+                            if (matchesQuery(d.documentNumber, whName, item?.name.orEmpty())) {
+                                rows.add(
+                                    ReportRowEntry(
+                                        values = listOf(
+                                            d.documentNumber,
+                                            DateTimeUtils.formatDate(d.documentDate, settings.dateFormat),
+                                            whName,
+                                            item?.name ?: "#${l.itemId}",
+                                            DateTimeUtils.formatQty(sys),
+                                            DateTimeUtils.formatQty(act),
+                                            (if (diff > 0) "+" else "") + DateTimeUtils.formatQty(diff)
+                                        ),
+                                        documentId = d.id
+                                    )
+                                )
+                            }
+                        }
+                }
+            BuiltReport("تقرير الجرد والتسويات", subtitle, headers, rows)
+        }
+
+        ReportKind.LOW_STOCK -> {
+            val headers = listOf("الكود", "الصنف", "الوحدة", "الرصيد", "حد إعادة الطلب", "النقص")
+            val warehouseBalances = balances
+                .filter { warehouseFilter == null || it.warehouseId == warehouseFilter.id }
+            val warehouseItemIds = warehouseBalances.map { it.itemId }.toSet()
+            val totalByItem = warehouseBalances
+                .groupBy { it.itemId }
+                .mapValues { (_, list) -> list.sumOf { it.balance } }
+            val rows = items
+                .filter { item ->
+                    item.isActive &&
+                        item.reorderLevel > 0.0 &&
+                        (itemFilter == null || item.id == itemFilter.id) &&
+                        (warehouseFilter == null || item.id in warehouseItemIds)
+                }
+                .mapNotNull { item ->
+                    val bal = totalByItem[item.id] ?: 0.0
+                    if (bal > item.reorderLevel) return@mapNotNull null
+                    if (!matchesQuery(item.code, item.name)) return@mapNotNull null
+                    val deficit = (item.reorderLevel - bal).coerceAtLeast(0.0)
+                    ReportRowEntry(
+                        values = listOf(
+                            item.code,
+                            item.name,
+                            item.unit,
+                            DateTimeUtils.formatQty(bal),
+                            DateTimeUtils.formatQty(item.reorderLevel),
+                            DateTimeUtils.formatQty(deficit)
+                        )
+                    )
+                }
+            BuiltReport("تقرير الأصناف منخفضة المخزون", subtitle, headers, rows)
+        }
+
+        ReportKind.STAGNANT -> {
+            val thresholdMillis = settings.stagnantDaysThreshold * 86_400_000L
+            val now = System.currentTimeMillis()
+            val lastMoveByItem = movements
+                .filter { warehouseFilter == null || it.warehouseId == warehouseFilter.id }
+                .groupBy { it.itemId }
+                .mapValues { (_, list) -> list.maxOf { it.movementDate } }
+            val totalByItem = balances
+                .filter { warehouseFilter == null || it.warehouseId == warehouseFilter.id }
+                .groupBy { it.itemId }
+                .mapValues { (_, list) -> list.sumOf { it.balance } }
+
+            val headers = listOf("الكود", "الصنف", "الرصيد الحالي", "آخر حركة", "الحالة")
+            val rows = items
+                .filter { it.isActive && (itemFilter == null || it.id == itemFilter.id) }
+                .mapNotNull { item ->
+                    val bal = totalByItem[item.id] ?: 0.0
+                    if (bal <= 0.0) return@mapNotNull null
+                    val lastMove = lastMoveByItem[item.id]
+                    val isStagnant = lastMove == null || (now - lastMove) >= thresholdMillis
+                    if (!isStagnant) return@mapNotNull null
+                    if (!matchesQuery(item.code, item.name)) return@mapNotNull null
+                    val daysIdle = lastMove?.let { ((now - it) / 86_400_000L).toInt() }
+                    ReportRowEntry(
+                        values = listOf(
+                            item.code,
+                            item.name,
+                            "${DateTimeUtils.formatQty(bal)} ${item.unit}",
+                            lastMove?.let { DateTimeUtils.formatDate(it, settings.dateFormat) } ?: "لم يتحرك",
+                            daysIdle?.let { "راكد منذ $it يوم" } ?: "راكد"
+                        )
+                    )
+                }
+            BuiltReport("تقرير الأصناف الراكدة (${settings.stagnantDaysThreshold}+ يوم)", subtitle, headers, rows)
         }
     }
 }

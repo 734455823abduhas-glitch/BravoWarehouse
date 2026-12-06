@@ -7,17 +7,18 @@ import androidx.room.PrimaryKey
 @Entity(
     tableName = "warehouses",
     indices = [
-        Index(value = ["warehouseCode"], unique = true),
-        Index(value = ["warehouseName"])
+        Index(value = ["code"], unique = true),
+        Index(value = ["name"])
     ]
 )
 data class WarehouseEntity(
     @PrimaryKey(autoGenerate = true)
     val id: Long = 0,
-    val warehouseCode: String,
-    val warehouseName: String,
+    val code: String,
+    val name: String,
     val location: String = "",
     val description: String = "",
+    val isDefault: Boolean = false,
     val isActive: Boolean = true,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()

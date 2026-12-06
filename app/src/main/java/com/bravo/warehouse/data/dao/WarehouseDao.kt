@@ -2,66 +2,54 @@ package com.bravo.warehouse.data.dao
 
 import androidx.room.Dao
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
-import androidx.room.OnConflictStrategy
 import com.bravo.warehouse.data.entity.WarehouseEntity
 import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface WarehouseDao {
 
-    // المخازن النشطة لشاشات الإدخال
-    @Query("SELECT * FROM warehouses WHERE isActive = 1 ORDER BY warehouseName ASC")
-    fun getAllWarehouses(): Flow<List<WarehouseEntity>>
+    @Query("SELECT * FROM warehouses WHERE isActive = 1 ORDER BY isDefault DESC, name ASC")
+    fun observeActiveWarehouses(): Flow<List<WarehouseEntity>>
 
-    // جميع المخازن، النشطة والمتوقفة، للتقارير والسجل التاريخي
-    @Query("SELECT * FROM warehouses ORDER BY warehouseName ASC")
-    fun getAllWarehousesIncludingInactive(): Flow<List<WarehouseEntity>>
+    @Query("SELECT * FROM warehouses ORDER BY isActive DESC, isDefault DESC, name ASC")
+    fun observeAllWarehouses(): Flow<List<WarehouseEntity>>
 
     @Query("SELECT * FROM warehouses WHERE id = :warehouseId LIMIT 1")
-    suspend fun getWarehouseById(warehouseId: Long): WarehouseEntity?
+    suspend fun getById(warehouseId: Long): WarehouseEntity?
+
+    @Query("SELECT * FROM warehouses WHERE isDefault = 1 LIMIT 1")
+    suspend fun getDefaultWarehouse(): WarehouseEntity?
+
+    @Query("SELECT COUNT(*) FROM warehouses WHERE isActive = 1 AND id != :excludeId")
+    suspend fun countOtherActive(excludeId: Long): Int
+
+    @Query("SELECT COUNT(*) FROM warehouses WHERE LOWER(TRIM(code)) = LOWER(TRIM(:code)) AND id != :excludeId")
+    suspend fun countByCodeExcluding(code: String, excludeId: Long = 0L): Int
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
-    suspend fun insertWarehouse(warehouse: WarehouseEntity): Long
+    suspend fun insert(warehouse: WarehouseEntity): Long
 
     @Update
-    suspend fun updateWarehouse(warehouse: WarehouseEntity)
+    suspend fun update(warehouse: WarehouseEntity)
 
-    @Query("""
-        UPDATE warehouses
-        SET isActive = 0, updatedAt = :time
-        WHERE id = :warehouseId
-        AND NOT EXISTS (
-            SELECT itemId
-            FROM stock_movements
-            WHERE warehouseId = :warehouseId
-            AND isApproved = 1
-            GROUP BY itemId
-            HAVING ABS(
-                SUM(
-                    CASE
-                        WHEN movementType IN (
-                            'IN',
-                            'RETURN_IN',
-                            'ADJUSTMENT_IN'
-                        ) THEN quantity
-                        WHEN movementType IN (
-                            'OUT',
-                            'RETURN_OUT',
-                            'ADJUSTMENT_OUT'
-                        ) THEN -quantity
-                        ELSE 0
-                    END
-                )
-            ) > 0.000001
-        )
-    """)
-    suspend fun deactivateWarehouse(
-        warehouseId: Long,
-        time: Long = System.currentTimeMillis()
-    ): Int
+    @Query("UPDATE warehouses SET isDefault = 0")
+    suspend fun clearDefaultFlag()
 
-    @Query("SELECT COUNT(*) FROM warehouses WHERE warehouseCode = :code")
-    suspend fun countByCode(code: String): Int
+    @Query("UPDATE warehouses SET isDefault = 1, isActive = 1, updatedAt = :updatedAt WHERE id = :warehouseId")
+    suspend fun setDefaultFlag(warehouseId: Long, updatedAt: Long = System.currentTimeMillis()): Int
+
+    @Query("UPDATE warehouses SET isActive = :isActive, isDefault = CASE WHEN :isActive = 0 THEN 0 ELSE isDefault END, updatedAt = :updatedAt WHERE id = :warehouseId")
+    suspend fun setActive(warehouseId: Long, isActive: Boolean, updatedAt: Long = System.currentTimeMillis()): Int
+
+    @Query("SELECT COUNT(*) FROM stock_movements WHERE warehouseId = :warehouseId")
+    suspend fun countMovements(warehouseId: Long): Int
+
+    @Query("SELECT COUNT(*) FROM documents WHERE warehouseId = :warehouseId OR destinationWarehouseId = :warehouseId")
+    suspend fun countDocuments(warehouseId: Long): Int
+
+    @Query("DELETE FROM warehouses WHERE id = :warehouseId")
+    suspend fun deleteById(warehouseId: Long): Int
 }

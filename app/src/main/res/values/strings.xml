@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Bravo Warehouse</string>
+    <string name="factory_default_name">مصنع براڤو برو للصناعات البلاستيكية</string>
+    <string name="app_subtitle">نظام إدارة المخازن والمستودعات</string>
+</resources>

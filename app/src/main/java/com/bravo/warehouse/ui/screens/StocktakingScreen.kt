@@ -1,672 +1,516 @@
 package com.bravo.warehouse.ui.screens
 
-import android.content.Context
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.PlaylistAddCheck
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.bravo.warehouse.data.entity.StockMovementEntity
-import com.bravo.warehouse.data.repository.ItemRepository
-import com.bravo.warehouse.data.repository.WarehouseRepository
-import com.bravo.warehouse.data.repository.StockMovementRepository
+import com.bravo.warehouse.data.entity.FactorySettingsEntity
+import com.bravo.warehouse.data.entity.ItemEntity
+import com.bravo.warehouse.data.entity.UserEntity
+import com.bravo.warehouse.data.entity.WarehouseEntity
+import com.bravo.warehouse.data.model.DocumentStatus
+import com.bravo.warehouse.data.model.DocumentType
+import com.bravo.warehouse.data.repository.DraftLineInput
+import com.bravo.warehouse.ui.components.BravoDateSelectorField
+import com.bravo.warehouse.ui.components.BravoDropdownSelector
+import com.bravo.warehouse.ui.components.BravoEmptyState
+import com.bravo.warehouse.ui.components.BravoTopBar
+import com.bravo.warehouse.ui.components.DecimalTextField
+import com.bravo.warehouse.ui.components.FeedbackBanner
+import com.bravo.warehouse.ui.components.OnyxKpiSummaryRow
+import com.bravo.warehouse.ui.components.OnyxSectionCard
+import com.bravo.warehouse.ui.components.OnyxSectionHeader
+import com.bravo.warehouse.ui.components.StatusBadge
+import com.bravo.warehouse.ui.components.bravoTextFieldColors
+import com.bravo.warehouse.ui.theme.BravoTheme
+import com.bravo.warehouse.ui.viewmodel.BravoWarehouseViewModel
+import com.bravo.warehouse.util.DateTimeUtils
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
-private val StocktakingNavy = Color(0xFF082F68)
-private val StocktakingRed = Color(0xFFE5242A)
-private val StocktakingBackground = Color(0xFFF3F6FC)
-private val StocktakingText = Color(0xFF102B50)
-private val StocktakingMuted = Color(0xFF526783)
-private val StocktakingBorder = Color(0xFFB7C8DF)
-private val StocktakingGreen = Color(0xFF16834A)
-private val StocktakingOrange = Color(0xFFB86B00)
-
-@Composable
-fun StocktakingScreen(
-    itemRepository: ItemRepository,
-    warehouseRepository: WarehouseRepository,
-    movementRepository: StockMovementRepository,
-    onBack: () -> Unit
+private data class StocktakingUiLine(
+    val item: ItemEntity,
+    val systemQuantity: Double,
+    val actualText: String
 ) {
-    val context = LocalContext.current
-
-    val preferences = remember(context) {
-        context.getSharedPreferences(
-            "bravo_settings",
-            Context.MODE_PRIVATE
-        )
-    }
-
-    val defaultWarehouseId = remember {
-        preferences.getLong("default_warehouse_id", -1L)
-    }
-
-    val scope = rememberCoroutineScope()
-
-    val items by itemRepository.getAllItems()
-        .collectAsState(initial = emptyList())
-
-    val warehouses by warehouseRepository.getAllWarehouses()
-        .collectAsState(initial = emptyList())
-
-    var selectedItemId by remember { mutableStateOf<Long?>(null) }
-    var selectedWarehouseId by remember { mutableStateOf<Long?>(null) }
-    var actualQuantity by remember { mutableStateOf("") }
-    var systemBalance by remember { mutableStateOf(0.0) }
-
-    var itemMenu by remember { mutableStateOf(false) }
-    var warehouseMenu by remember { mutableStateOf(false) }
-
-    var message by remember { mutableStateOf("") }
-    var isSaving by remember { mutableStateOf(false) }
-
-    val selectedItem = items.firstOrNull {
-        it.id == selectedItemId
-    }
-
-    val selectedWarehouse = warehouses.firstOrNull {
-        it.id == selectedWarehouseId
-    }
-
-    LaunchedEffect(warehouses, defaultWarehouseId) {
-        if (warehouses.isNotEmpty()) {
-            val currentSelectionExists = warehouses.any {
-                it.id == selectedWarehouseId
-            }
-
-            if (!currentSelectionExists) {
-                selectedWarehouseId = warehouses
-                    .firstOrNull { it.id == defaultWarehouseId }
-                    ?.id
-            }
-        }
-    }
-
-    val actual = actualQuantity.toDoubleOrNull()
-
-    val difference = if (actual != null && actual.isFinite()) {
-        actual - systemBalance
-    } else {
-        0.0
-    }
-
-    LaunchedEffect(selectedItemId, selectedWarehouseId) {
-        actualQuantity = ""
-        systemBalance = 0.0
-        message = ""
-
-        val itemId = selectedItemId
-        val warehouseId = selectedWarehouseId
-
-        if (itemId != null && warehouseId != null) {
-            val balance = movementRepository.getCurrentBalance(
-                itemId,
-                warehouseId
-            )
-
-            if (
-                selectedItemId == itemId &&
-                selectedWarehouseId == warehouseId
-            ) {
-                systemBalance = balance
-            }
-        }
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-
-        // رأس الشاشة
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = StocktakingNavy
-            )
-        ) {
-            Column(
-                modifier = Modifier.padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                TextButton(
-                    onClick = onBack,
-                    contentPadding = PaddingValues(horizontal = 8.dp)
-                ) {
-                    Text(
-                        "← رجوع",
-                        color = Color.White,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-
-                Text(
-                    text = "الجرد الفعلي",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
-                )
-
-                Text(
-                    text = "مطابقة الكميات الفعلية مع أرصدة النظام وتسوية الفروقات",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White.copy(alpha = 0.88f)
-                )
-            }
-        }
-
-        // اختيار الصنف والمخزن
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = Color.White
-            ),
-            border = BorderStroke(1.dp, StocktakingBorder)
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Text(
-                    text = "بيانات الجرد",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = StocktakingNavy
-                )
-
-                HorizontalDivider(color = StocktakingBorder)
-
-                Text(
-                    text = "الصنف",
-                    color = StocktakingText,
-                    fontWeight = FontWeight.SemiBold
-                )
-
-                Box {
-                    OutlinedTextField(
-                        value = selectedItem?.let {
-                            "${it.itemCode} - ${it.itemName}"
-                        } ?: "",
-                        onValueChange = {},
-                        readOnly = true,
-                        placeholder = {
-                            Text("اضغط لاختيار الصنف")
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = stocktakingFieldColors()
-                    )
-
-                    Box(
-                        modifier = Modifier
-                            .matchParentSize()
-                            .clickable { itemMenu = true }
-                    )
-
-                    DropdownMenu(
-                        expanded = itemMenu,
-                        onDismissRequest = { itemMenu = false },
-                        modifier = Modifier.heightIn(max = 300.dp)
-                    ) {
-                        items.filter { it.isActive }.forEach { item ->
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        "${item.itemCode} - ${item.itemName}"
-                                    )
-                                },
-                                onClick = {
-                                    selectedItemId = item.id
-                                    actualQuantity = ""
-                                    systemBalance = 0.0
-                                    itemMenu = false
-                                    message = ""
-                                }
-                            )
-                        }
-                    }
-                }
-
-                Text(
-                    text = "المخزن",
-                    color = StocktakingText,
-                    fontWeight = FontWeight.SemiBold
-                )
-
-                Box {
-                    OutlinedTextField(
-                        value = selectedWarehouse?.warehouseName ?: "",
-                        onValueChange = {},
-                        readOnly = true,
-                        placeholder = {
-                            Text("اضغط لاختيار المخزن")
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = stocktakingFieldColors()
-                    )
-
-                    Box(
-                        modifier = Modifier
-                            .matchParentSize()
-                            .clickable { warehouseMenu = true }
-                    )
-
-                    DropdownMenu(
-                        expanded = warehouseMenu,
-                        onDismissRequest = { warehouseMenu = false },
-                        modifier = Modifier.heightIn(max = 300.dp)
-                    ) {
-                        warehouses.forEach { warehouse ->
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        warehouse.warehouseName +
-                                            if (warehouse.id == defaultWarehouseId) {
-                                                " (افتراضي)"
-                                            } else {
-                                                ""
-                                            }
-                                    )
-                                },
-                                onClick = {
-                                    selectedWarehouseId = warehouse.id
-                                    actualQuantity = ""
-                                    systemBalance = 0.0
-                                    warehouseMenu = false
-                                    message = ""
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // رصيد النظام
-        if (selectedItem != null && selectedWarehouse != null) {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = StocktakingNavy
-                )
-            ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = "رصيد النظام الحالي",
-                        color = Color.White.copy(alpha = 0.85f),
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-
-                    Text(
-                        text = "$systemBalance ${selectedItem.unit}",
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
-                    )
-
-                    Text(
-                        text = "الصنف: ${selectedItem.itemName}",
-                        color = Color.White.copy(alpha = 0.85f),
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-            }
-        }
-
-        // الكمية الفعلية
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = Color.White
-            ),
-            border = BorderStroke(1.dp, StocktakingBorder)
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Text(
-                    text = "العد الفعلي",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = StocktakingNavy
-                )
-
-                OutlinedTextField(
-                    value = actualQuantity,
-                    onValueChange = {
-                        actualQuantity = it
-                        message = ""
-                    },
-                    label = {
-                        Text("الكمية الفعلية بعد العد")
-                    },
-                    placeholder = {
-                        Text("أدخل الكمية الموجودة فعلياً")
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = stocktakingFieldColors()
-                )
-
-                Text(
-                    text = "يمكن إدخال صفر إذا كان الصنف غير موجود في المخزن.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = StocktakingMuted
-                )
-            }
-        }
-
-        // نتيجة الجرد
-        if (
-            selectedItem != null &&
-            selectedWarehouse != null &&
-            actual != null &&
-            actual.isFinite() &&
-            actual >= 0
-        ) {
-            val resultColor = when {
-                difference > 0 -> StocktakingGreen
-                difference < 0 -> StocktakingRed
-                else -> StocktakingNavy
-            }
-
-            val resultBackground = when {
-                difference > 0 -> Color(0xFFE8F5EC)
-                difference < 0 -> Color(0xFFFFEEEE)
-                else -> Color(0xFFEAF1FA)
-            }
-
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = resultBackground
-                ),
-                border = BorderStroke(1.dp, resultColor)
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = "نتيجة الجرد",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = StocktakingText
-                    )
-
-                    HorizontalDivider(
-                        color = resultColor.copy(alpha = 0.3f)
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            "الكمية الفعلية",
-                            color = StocktakingMuted
-                        )
-                        Text(
-                            "$actual ${selectedItem.unit}",
-                            color = StocktakingText,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            "رصيد النظام",
-                            color = StocktakingMuted
-                        )
-                        Text(
-                            "$systemBalance ${selectedItem.unit}",
-                            color = StocktakingText,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-
-                    HorizontalDivider(
-                        color = resultColor.copy(alpha = 0.3f)
-                    )
-
-                    Text(
-                        text = when {
-                            difference > 0 ->
-                                "زيادة: $difference ${selectedItem.unit}"
-
-                            difference < 0 ->
-                                "عجز: ${-difference} ${selectedItem.unit}"
-
-                            else ->
-                                "الجرد مطابق لرصيد النظام"
-                        },
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = resultColor
-                    )
-                }
-            }
-        }
-
-        // اعتماد الجرد
-        Button(
-            onClick = {
-                val itemId = selectedItemId
-                val warehouseId = selectedWarehouseId
-
-                if (itemId == null) {
-                    message = "يرجى اختيار الصنف"
-                    return@Button
-                }
-
-                if (warehouseId == null) {
-                    message = "يرجى اختيار المخزن"
-                    return@Button
-                }
-
-                if (
-                    actual == null ||
-                    !actual.isFinite() ||
-                    actual < 0
-                ) {
-                    message = "أدخل كمية فعلية صحيحة، ويمكن أن تكون صفراً"
-                    return@Button
-                }
-
-                if (isSaving) return@Button
-
-                isSaving = true
-                message = ""
-
-                scope.launch {
-                    try {
-                        val currentSystemBalance =
-                            movementRepository.getCurrentBalance(
-                                itemId,
-                                warehouseId
-                            )
-
-                        if (
-                            selectedItemId != itemId ||
-                            selectedWarehouseId != warehouseId
-                        ) {
-                            return@launch
-                        }
-
-                        val actualDifference =
-                            actual - currentSystemBalance
-
-                        if (
-                            kotlin.math.abs(actualDifference) < 0.000001
-                        ) {
-                            systemBalance = currentSystemBalance
-                            message =
-                                "الجرد مطابق. لا توجد فروقات لتسويتها"
-                        } else {
-                            val adjustmentType =
-                                if (actualDifference > 0) {
-                                    "ADJUSTMENT_IN"
-                                } else {
-                                    "ADJUSTMENT_OUT"
-                                }
-
-                            val movement = StockMovementEntity(
-                                documentNumber =
-                                    "STK-${System.currentTimeMillis()}",
-                                movementType = adjustmentType,
-                                itemId = itemId,
-                                warehouseId = warehouseId,
-                                quantity = kotlin.math.abs(actualDifference),
-                                notes = "تسوية جرد. " +
-                                    "رصيد النظام: $currentSystemBalance، " +
-                                    "الكمية الفعلية: $actual، " +
-                                    "الفرق: $actualDifference",
-                                isApproved = false
-                            )
-
-                            movementRepository.insertAndApproveMovement(
-                                movement
-                            )
-
-                            val newBalance =
-                                movementRepository.getCurrentBalance(
-                                    itemId,
-                                    warehouseId
-                                )
-
-                            if (
-                                selectedItemId == itemId &&
-                                selectedWarehouseId == warehouseId
-                            ) {
-                                systemBalance = newBalance
-                                actualQuantity = ""
-
-                                message =
-                                    if (actualDifference > 0) {
-                                        "تم اعتماد الجرد وتسوية الزيادة بنجاح"
-                                    } else {
-                                        "تم اعتماد الجرد وتسوية العجز بنجاح"
-                                    }
-                            }
-                        }
-                    } catch (e: Exception) {
-                        message = when {
-                            e.message?.contains(
-                                "Insufficient stock"
-                            ) == true ->
-                                "الرصيد غير كافٍ لتنفيذ تسوية العجز"
-
-                            else ->
-                                "حدث خطأ أثناء تنفيذ الجرد: " +
-                                    (e.message ?: "خطأ غير معروف")
-                        }
-                    } finally {
-                        isSaving = false
-                    }
-                }
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(54.dp),
-            enabled = !isSaving,
-            shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = StocktakingRed,
-                contentColor = Color.White,
-                disabledContainerColor = StocktakingRed.copy(alpha = 0.5f)
-            )
-        ) {
-            if (isSaving) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(22.dp),
-                    strokeWidth = 2.dp,
-                    color = Color.White
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Text("جارٍ اعتماد الجرد...")
-            } else {
-                Text(
-                    text = "اعتماد الجرد وتسوية الفرق",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
-
-        // رسالة النتيجة
-        if (message.isNotEmpty()) {
-            val success = message.startsWith("تم") ||
-                message.startsWith("الجرد مطابق")
-
-            val messageColor = if (success) {
-                StocktakingGreen
-            } else {
-                StocktakingRed
-            }
-
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = if (success) {
-                        Color(0xFFE8F5EC)
-                    } else {
-                        Color(0xFFFFEEEE)
-                    }
-                ),
-                border = BorderStroke(1.dp, messageColor)
-            ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = message,
-                        color = messageColor,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-    }
+    val actualValue: Double? get() = actualText.trim().toDoubleOrNull()
 }
 
 @Composable
-private fun stocktakingFieldColors() =
-    OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = StocktakingNavy,
-        unfocusedBorderColor = StocktakingBorder,
-        focusedLabelColor = StocktakingNavy,
-        cursorColor = StocktakingNavy,
-        focusedTextColor = StocktakingText,
-        unfocusedTextColor = StocktakingText
-    )
+fun StocktakingScreen(
+    draftId: Long,
+    viewModel: BravoWarehouseViewModel,
+    activeItems: List<ItemEntity>,
+    activeWarehouses: List<WarehouseEntity>,
+    settings: FactorySettingsEntity,
+    activeUser: UserEntity,
+    onBack: () -> Unit
+) {
+    val colors = BravoTheme.colors
+    val scope = rememberCoroutineScope()
+    var currentDocId by remember { mutableLongStateOf(draftId) }
+    var docNumber by remember { mutableStateOf("") }
+    var docDate by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var selectedWarehouse by remember { mutableStateOf<WarehouseEntity?>(null) }
+    var notes by remember { mutableStateOf("") }
+    var lines by remember { mutableStateOf<List<StocktakingUiLine>>(emptyList()) }
+    var manualCandidates by remember { mutableStateOf<List<ItemEntity>>(emptyList()) }
+    var pickerItem by remember { mutableStateOf<ItemEntity?>(null) }
+
+    var feedback by remember { mutableStateOf("") }
+    var feedbackError by remember { mutableStateOf(false) }
+    var isSubmitting by remember { mutableStateOf(false) }
+
+    LaunchedEffect(draftId) {
+        if (draftId > 0L) {
+            val loaded = viewModel.getDocumentWithLines(draftId)
+            if (loaded != null && loaded.document.status == DocumentStatus.DRAFT) {
+                currentDocId = loaded.document.id
+                docNumber = loaded.document.documentNumber
+                docDate = loaded.document.documentDate
+                notes = loaded.document.notes
+                selectedWarehouse = viewModel.getWarehouseById(loaded.document.warehouseId)
+                lines = loaded.lines.mapNotNull { l ->
+                    val item = viewModel.getItemById(l.itemId) ?: return@mapNotNull null
+                    val liveSys = viewModel.getBalance(item.id, loaded.document.warehouseId)
+                    val actual = l.actualQuantity ?: l.quantity
+                    StocktakingUiLine(
+                        item = item,
+                        systemQuantity = liveSys,
+                        actualText = DateTimeUtils.formatQty(actual).replace(",", "")
+                    )
+                }
+            }
+        } else if (docNumber.isBlank()) {
+            docNumber = viewModel.generateDocumentNumber(DocumentType.STOCKTAKING)
+        }
+    }
+
+    LaunchedEffect(activeWarehouses) {
+        if (selectedWarehouse == null && activeWarehouses.isNotEmpty() && draftId == 0L) {
+            selectedWarehouse = activeWarehouses.firstOrNull { it.isDefault } ?: activeWarehouses.first()
+        }
+    }
+
+    LaunchedEffect(selectedWarehouse, activeItems) {
+        val wh = selectedWarehouse
+        manualCandidates = if (wh != null) {
+            viewModel.getManualStocktakingCandidatesForWarehouse(wh.id)
+        } else {
+            emptyList()
+        }
+        if (pickerItem != null && manualCandidates.none { it.id == pickerItem?.id }) {
+            pickerItem = null
+        }
+    }
+
+    val summary = remember(lines) {
+        var surplusItems = 0
+        var deficitItems = 0
+        var matchedItems = 0
+        lines.forEach { l ->
+            val act = l.actualValue ?: l.systemQuantity
+            val diff = act - l.systemQuantity
+            when {
+                diff > 0.000001 -> surplusItems++
+                diff < -0.000001 -> deficitItems++
+                else -> matchedItems++
+            }
+        }
+        Triple(surplusItems, deficitItems, matchedItems)
+    }
+
+    Scaffold(
+        containerColor = colors.background,
+        contentWindowInsets = WindowInsets.safeDrawing,
+        topBar = {
+            BravoTopBar(
+                title = if (currentDocId > 0L) "مراجعة مسودة جرد" else "الجرد والتسويات المخزنية",
+                subtitle = if (docNumber.isNotBlank()) "رقم: $docNumber" else null,
+                onBack = onBack
+            )
+        }
+    ) { padding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+        ) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 880.dp)
+                    .align(Alignment.TopCenter)
+                    .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(top = 12.dp, bottom = 32.dp)
+            ) {
+                if (feedback.isNotBlank()) {
+                    item { FeedbackBanner(feedback, feedbackError) { feedback = "" } }
+                }
+
+                if (activeWarehouses.isEmpty() || activeItems.isEmpty()) {
+                    item {
+                        BravoEmptyState(
+                            icon = Icons.AutoMirrored.Filled.PlaylistAddCheck,
+                            title = "البيانات الأساسية غير مكتملة",
+                            message = "يجب وجود مخزن نشط وصنف نشط واحد على الأقل لإجراء الجرد."
+                        )
+                    }
+                }
+
+                item {
+                    OnyxSectionCard(
+                        title = "إعداد جلسة الجرد",
+                        subtitle = "معزول حسب المخزن المحدد بدقة",
+                        icon = Icons.AutoMirrored.Filled.PlaylistAddCheck,
+                        accentColor = colors.navyLightAccent
+                    ) {
+                        OutlinedTextField(
+                            value = docNumber,
+                            onValueChange = { docNumber = it },
+                            label = { Text("رقم مستند الجرد *") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("stocktaking_doc_number"),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = bravoTextFieldColors()
+                        )
+                        BravoDateSelectorField(
+                            label = "تاريخ الجرد",
+                            timestamp = docDate,
+                            dateFormat = settings.dateFormat,
+                            onDateSelected = { docDate = it }
+                        )
+                        BravoDropdownSelector(
+                            label = "المخزن المراد جرده *",
+                            selectedText = selectedWarehouse?.let { "${it.name} (${it.code})" } ?: "",
+                            options = activeWarehouses,
+                            optionLabel = { "${it.name} (${it.code})" },
+                            onSelect = { wh ->
+                                selectedWarehouse = wh
+                                pickerItem = null
+                                scope.launch {
+                                    val eligibleIds = viewModel
+                                        .getManualStocktakingCandidatesForWarehouse(wh.id)
+                                        .map { it.id }
+                                        .toSet()
+                                    lines = lines
+                                        .filter { it.item.id in eligibleIds }
+                                        .map { line ->
+                                            val oldSysText = DateTimeUtils.formatQty(line.systemQuantity).replace(",", "")
+                                            val bal = viewModel.getBalance(line.item.id, wh.id)
+                                            val newSysText = DateTimeUtils.formatQty(bal).replace(",", "")
+                                            line.copy(
+                                                systemQuantity = bal,
+                                                actualText = if (line.actualText == oldSysText) newSysText else line.actualText
+                                            )
+                                        }
+                                }
+                            }
+                        )
+                        OutlinedTextField(
+                            value = notes,
+                            onValueChange = { notes = it },
+                            label = { Text("ملاحظات لجنة الجرد") },
+                            minLines = 2,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = bravoTextFieldColors()
+                        )
+
+                        Button(
+                            enabled = selectedWarehouse != null && activeItems.isNotEmpty(),
+                            onClick = {
+                                val wh = selectedWarehouse ?: return@Button
+                                scope.launch {
+                                    val warehouseItems = viewModel.getStocktakingItemsForWarehouse(wh.id)
+                                    if (warehouseItems.isEmpty()) {
+                                        lines = emptyList()
+                                        feedback = "لا توجد أصناف ذات رصيد أو حركة مسجلة في «${wh.name}»"
+                                        feedbackError = false
+                                    } else {
+                                        val newLines = warehouseItems.map { (item, sysBal) ->
+                                            val existing = lines.firstOrNull { it.item.id == item.id }
+                                            StocktakingUiLine(
+                                                item = item,
+                                                systemQuantity = sysBal,
+                                                actualText = existing?.actualText ?: DateTimeUtils.formatQty(sysBal).replace(",", "")
+                                            )
+                                        }
+                                        lines = newLines
+                                        feedback = "تم تحميل ${newLines.size} صنفاً من مخزن «${wh.name}» بأرصدتها الدفترية الحالية"
+                                        feedbackError = false
+                                    }
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("stocktaking_load_all_btn"),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = colors.primaryButton, contentColor = Color.White)
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.PlaylistAddCheck, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("تحميل أصناف المخزن المحدد", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+
+                item {
+                    OnyxSectionCard(
+                        title = "إضافة صنف منفرد للجرد",
+                        subtitle = "الأصناف المرتبطة بالمخزن المحدد فقط",
+                        icon = Icons.Default.Add,
+                        accentColor = colors.navyAccent
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(modifier = Modifier.weight(1f)) {
+                                BravoDropdownSelector(
+                                    label = "اختر الصنف",
+                                    selectedText = pickerItem?.let { "${it.code} - ${it.name}" } ?: "",
+                                    options = manualCandidates.filter { item -> lines.none { it.item.id == item.id } },
+                                    optionLabel = { "${it.code} - ${it.name} (${it.unit})" },
+                                    onSelect = { pickerItem = it }
+                                )
+                            }
+                            FilledTonalButton(
+                                enabled = pickerItem != null && selectedWarehouse != null,
+                                onClick = {
+                                    val wh = selectedWarehouse ?: return@FilledTonalButton
+                                    val it = pickerItem ?: return@FilledTonalButton
+                                    scope.launch {
+                                        val bal = viewModel.getBalance(it.id, wh.id)
+                                        lines = lines + StocktakingUiLine(
+                                            item = it,
+                                            systemQuantity = bal,
+                                            actualText = DateTimeUtils.formatQty(bal).replace(",", "")
+                                        )
+                                        pickerItem = null
+                                    }
+                                },
+                                modifier = Modifier.heightIn(min = 52.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = colors.surfaceVariant,
+                                    contentColor = colors.navyText
+                                )
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = "إضافة")
+                            }
+                        }
+                    }
+                }
+
+                if (lines.isNotEmpty()) {
+                    item {
+                        OnyxKpiSummaryRow(
+                            items = listOf(
+                                Triple("زيادة", summary.first.toString(), colors.green),
+                                Triple("عجز", summary.second.toString(), colors.red),
+                                Triple("مطابق", summary.third.toString(), colors.navyAccent)
+                            )
+                        )
+                    }
+
+                    item {
+                        OnyxSectionHeader(title = "قائمة الجرد (${lines.size} صنف)")
+                    }
+
+                    itemsIndexed(lines, key = { _, l -> l.item.id }) { idx, line ->
+                        val actual = line.actualValue
+                        val diff = if (actual != null) actual - line.systemQuantity else null
+                        val lineAccent = when {
+                            diff == null -> colors.amber
+                            diff > 0.000001 -> colors.green
+                            diff < -0.000001 -> colors.red
+                            else -> colors.navyAccent
+                        }
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = CardDefaults.cardColors(containerColor = colors.surface),
+                            border = BorderStroke(1.dp, colors.border)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(IntrinsicSize.Min)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(4.dp)
+                                        .fillMaxHeight()
+                                        .background(lineAccent)
+                                )
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "${idx + 1}. ${line.item.name} (${line.item.code})",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = colors.navyText,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = "الكمية الدفترية: ${DateTimeUtils.formatQty(line.systemQuantity)} ${line.item.unit}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = colors.muted
+                                            )
+                                        }
+                                        if (diff != null) {
+                                            val (txt, bg, fg) = when {
+                                                diff > 0.000001 -> Triple("زيادة +${DateTimeUtils.formatQty(diff)}", colors.greenContainer, colors.green)
+                                                diff < -0.000001 -> Triple("عجز -${DateTimeUtils.formatQty(abs(diff))}", colors.redContainer, colors.red)
+                                                else -> Triple("مطابق", colors.surfaceVariant, colors.navyText)
+                                            }
+                                            StatusBadge(txt, bg, fg)
+                                        } else {
+                                            StatusBadge("أدخل الفعلي", colors.amberContainer, colors.amber)
+                                        }
+                                        IconButton(
+                                            onClick = { lines = lines.filterNot { it.item.id == line.item.id } },
+                                            modifier = Modifier.minimumInteractiveComponentSize()
+                                        ) {
+                                            Icon(Icons.Default.Delete, contentDescription = "حذف السطر", tint = colors.red)
+                                        }
+                                    }
+                                    DecimalTextField(
+                                        value = line.actualText,
+                                        onValueChange = { newVal ->
+                                            lines = lines.map {
+                                                if (it.item.id == line.item.id) it.copy(actualText = newVal) else it
+                                            }
+                                        },
+                                        label = "الكمية الفعلية (${line.item.unit}) *"
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    val allValid = lines.isNotEmpty() && lines.all { it.actualValue != null && it.actualValue!! >= 0.0 }
+                    val draftInputs = lines.mapNotNull { l ->
+                        val actual = l.actualValue ?: return@mapNotNull null
+                        DraftLineInput(
+                            itemId = l.item.id,
+                            quantity = actual,
+                            actualQuantity = actual
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            enabled = !isSubmitting && selectedWarehouse != null && allValid,
+                            onClick = {
+                                scope.launch {
+                                    isSubmitting = true
+                                    try {
+                                        val savedId = viewModel.saveDraft(
+                                            documentId = currentDocId,
+                                            documentNumber = docNumber,
+                                            documentType = DocumentType.STOCKTAKING,
+                                            warehouseId = selectedWarehouse!!.id,
+                                            notes = notes,
+                                            documentDate = docDate,
+                                            lines = draftInputs
+                                        )
+                                        currentDocId = savedId
+                                        feedback = "تم حفظ مسودة الجرد رقم $docNumber للمراجعة"
+                                        feedbackError = false
+                                    } catch (e: Exception) {
+                                        feedback = e.message ?: "تعذر حفظ المسودة"
+                                        feedbackError = true
+                                    } finally {
+                                        isSubmitting = false
+                                    }
+                                }
+                            },
+                            modifier = Modifier.weight(1f).heightIn(min = 50.dp).testTag("stocktaking_save_draft_btn"),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, colors.navyAccent.copy(alpha = 0.45f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.navyText)
+                        ) {
+                            Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("حفظ للمراجعة", fontWeight = FontWeight.SemiBold)
+                        }
+
+                        if (activeUser.canApproveDocuments) {
+                            Button(
+                                enabled = !isSubmitting && selectedWarehouse != null && allValid,
+                                onClick = {
+                                    scope.launch {
+                                        isSubmitting = true
+                                        try {
+                                            viewModel.saveAndApprove(
+                                                documentId = currentDocId,
+                                                documentNumber = docNumber,
+                                                documentType = DocumentType.STOCKTAKING,
+                                                warehouseId = selectedWarehouse!!.id,
+                                                notes = notes,
+                                                documentDate = docDate,
+                                                lines = draftInputs
+                                            )
+                                            currentDocId = 0L
+                                            docNumber = viewModel.generateDocumentNumber(DocumentType.STOCKTAKING)
+                                            notes = ""
+                                            lines = emptyList()
+                                            feedback = "تم اعتماد الجرد وتسجيل حركات تسوية الفروقات بنجاح"
+                                            feedbackError = false
+                                        } catch (e: Exception) {
+                                            feedback = e.message ?: "تعذر اعتماد الجرد"
+                                            feedbackError = true
+                                        } finally {
+                                            isSubmitting = false
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.weight(1f).heightIn(min = 50.dp).testTag("stocktaking_approve_btn"),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = colors.greenButton, contentColor = Color.White)
+                            ) {
+                                Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("اعتماد الجرد", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

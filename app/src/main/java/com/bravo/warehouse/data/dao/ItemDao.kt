@@ -11,67 +11,36 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface ItemDao {
 
-    // الأصناف النشطة لشاشات الإدخال
-    @Query("SELECT * FROM items WHERE isActive = 1 ORDER BY itemName ASC")
-    fun getAllItems(): Flow<List<ItemEntity>>
+    @Query("SELECT * FROM items WHERE isActive = 1 ORDER BY name ASC")
+    fun observeActiveItems(): Flow<List<ItemEntity>>
 
-    // جميع الأصناف، بما فيها المتوقفة، للتقارير والسجل التاريخي
-    @Query("SELECT * FROM items ORDER BY itemName ASC")
-    fun getAllItemsIncludingInactive(): Flow<List<ItemEntity>>
+    @Query("SELECT * FROM items WHERE isActive = 1 ORDER BY name ASC")
+    suspend fun getActiveItems(): List<ItemEntity>
 
-    // البحث في الأصناف النشطة فقط
-    @Query("""
-        SELECT * FROM items
-        WHERE isActive = 1
-        AND (itemName LIKE '%' || :search || '%'
-        OR itemCode LIKE '%' || :search || '%')
-        ORDER BY itemName ASC
-    """)
-    fun searchItems(search: String): Flow<List<ItemEntity>>
+    @Query("SELECT * FROM items ORDER BY isActive DESC, name ASC")
+    fun observeAllItems(): Flow<List<ItemEntity>>
 
     @Query("SELECT * FROM items WHERE id = :itemId LIMIT 1")
-    suspend fun getItemById(itemId: Long): ItemEntity?
+    suspend fun getById(itemId: Long): ItemEntity?
+
+    @Query("SELECT COUNT(*) FROM items WHERE LOWER(TRIM(code)) = LOWER(TRIM(:code)) AND id != :excludeId")
+    suspend fun countByCodeExcluding(code: String, excludeId: Long = 0L): Int
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
-    suspend fun insertItem(item: ItemEntity): Long
+    suspend fun insert(item: ItemEntity): Long
 
     @Update
-    suspend fun updateItem(item: ItemEntity)
+    suspend fun update(item: ItemEntity)
 
-    @Query("""
-        UPDATE items
-        SET isActive = 0, updatedAt = :time
-        WHERE id = :itemId
-        AND NOT EXISTS (
-            SELECT warehouseId
-            FROM stock_movements
-            WHERE itemId = :itemId
-            AND isApproved = 1
-            GROUP BY warehouseId
-            HAVING ABS(
-                SUM(
-                    CASE
-                        WHEN movementType IN (
-                            'IN',
-                            'RETURN_IN',
-                            'ADJUSTMENT_IN'
-                        ) THEN quantity
-                        WHEN movementType IN (
-                            'OUT',
-                            'RETURN_OUT',
-                            'ADJUSTMENT_OUT'
-                        ) THEN -quantity
-                        ELSE 0
-                    END
-                )
-            ) > 0.000001
-        )
-    """)
-    suspend fun deactivateItem(
-        itemId: Long,
-        time: Long = System.currentTimeMillis()
-    ): Int
+    @Query("UPDATE items SET isActive = :isActive, updatedAt = :updatedAt WHERE id = :itemId")
+    suspend fun setActive(itemId: Long, isActive: Boolean, updatedAt: Long = System.currentTimeMillis()): Int
 
-    @Query("SELECT COUNT(*) FROM items WHERE itemCode = :code")
-    suspend fun countByCode(code: String): Int
+    @Query(
+        """
+        SELECT COUNT(*) FROM document_lines dl
+        INNER JOIN documents d ON d.id = dl.documentId
+        WHERE dl.itemId = :itemId AND d.status = 'DRAFT'
+        """
+    )
+    suspend fun countDraftLinesForItem(itemId: Long): Int
 }
