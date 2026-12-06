@@ -83,6 +83,7 @@ class MainActivity : FragmentActivity() {
 
         setContent {
             val viewModel: BravoWarehouseViewModel = viewModel(
+                key = "BravoWarehouseViewModel-${System.identityHashCode(app.container)}",
                 factory = BravoWarehouseViewModel.Factory(app.container)
             )
 
@@ -116,7 +117,7 @@ class MainActivity : FragmentActivity() {
                 }
             }
 
-            var showExitDialog by remember { mutableStateOf(false) }
+            var showExitDialog by rememberSaveable { mutableStateOf(false) }
 
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                 BravoWarehouseTheme {
@@ -152,7 +153,11 @@ class MainActivity : FragmentActivity() {
                         }
 
                         BackHandlerCompat(unlocked) {
-                            if (!navController.popBackStack()) showExitDialog = true
+                            if (destination?.hasRoute<BravoRoute.Dashboard>() == true ||
+                                !navController.popBackStack()
+                            ) {
+                                showExitDialog = true
+                            }
                         }
 
                         Column(modifier = Modifier.fillMaxSize()) {
@@ -246,9 +251,7 @@ class MainActivity : FragmentActivity() {
                                             warehousesCount = warehouses.size,
                                             documentsCount = documents.size,
                                             onRestoreComplete = {
-                                                // The imported Room instance is already reopened by BackupManager.
-                                                // Clear flows bound to the previous instance before recreating the Activity.
-                                                viewModelStore.clear()
+                                                app.resetContainer()
                                                 recreate()
                                             },
                                             onBack = { navController.popBackStack() }
