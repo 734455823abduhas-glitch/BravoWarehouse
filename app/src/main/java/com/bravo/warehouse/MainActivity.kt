@@ -31,7 +31,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.text.input.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.LayoutDirection
@@ -199,8 +198,7 @@ class MainActivity : ComponentActivity() {
                                             warehouses = warehouses,
                                             documents = documents,
                                             movements = movements,
-                                            onNavigate = {
-                                                route ->
+                                            onNavigate = { route ->
                                                 navController.navigate(route)
                                             }
                                         )
@@ -324,9 +322,7 @@ class MainActivity : ComponentActivity() {
                                             warehouses = warehouses,
                                             settings = settings,
                                             activeUser = activeUser,
-                                            onEditDraft = {
-                                                docType,
-                                                docId ->
+                                            onEditDraft = { docType, docId ->
 
                                                 val target = when (docType) {
                                                     DocumentType.SUPPLY ->
