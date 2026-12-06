@@ -2,6 +2,7 @@ package com.bravo.warehouse
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
@@ -10,6 +11,9 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,6 +52,7 @@ import com.bravo.warehouse.ui.theme.BravoWarehouseTheme
 import com.bravo.warehouse.ui.viewmodel.BravoWarehouseViewModel
 
 class MainActivity : ComponentActivity() {
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -73,37 +78,108 @@ class MainActivity : ComponentActivity() {
             val auditLogs by viewModel.auditLogs.collectAsStateWithLifecycle()
             val isDarkMode by viewModel.isDarkMode.collectAsStateWithLifecycle()
 
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+            CompositionLocalProvider(
+                LocalLayoutDirection provides LayoutDirection.Rtl
+            ) {
                 BravoWarehouseTheme(darkTheme = isDarkMode) {
+
                     val navController = rememberNavController()
+
+                    var showExitDialog by remember {
+                        mutableStateOf(false)
+                    }
+
+                    // تأكيد الخروج أو الرجوع للشاشة السابقة
+                    BackHandler {
+                        val navigatedBack = navController.popBackStack()
+
+                        if (!navigatedBack) {
+                            showExitDialog = true
+                        }
+                    }
+
+                    // رسالة تأكيد الخروج
+                    if (showExitDialog) {
+                        AlertDialog(
+                            onDismissRequest = {
+                                showExitDialog = false
+                            },
+                            title = {
+                                Text("تأكيد الخروج")
+                            },
+                            text = {
+                                Text("هل تريد الخروج من التطبيق؟")
+                            },
+                            confirmButton = {
+                                TextButton(
+                                    onClick = {
+                                        showExitDialog = false
+                                        finish()
+                                    }
+                                ) {
+                                    Text("نعم، خروج")
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(
+                                    onClick = {
+                                        showExitDialog = false
+                                    }
+                                ) {
+                                    Text("إلغاء")
+                                }
+                            }
+                        )
+                    }
+
                     val backStackEntry by navController.currentBackStackEntryAsState()
                     val destination = backStackEntry?.destination
-                    var showModulesSheet by remember { mutableStateOf(false) }
+
+                    var showModulesSheet by remember {
+                        mutableStateOf(false)
+                    }
 
                     val currentHubTab = when {
-                        destination == null || destination.hasRoute<BravoRoute.Dashboard>() -> OnyxTopTab.DASHBOARD
-                        destination.hasRoute<BravoRoute.Documents>() -> OnyxTopTab.DOCUMENTS
-                        destination.hasRoute<BravoRoute.Items>() -> OnyxTopTab.ITEMS
-                        destination.hasRoute<BravoRoute.Reports>() -> OnyxTopTab.REPORTS
-                        destination.hasRoute<BravoRoute.Settings>() -> OnyxTopTab.MORE
+                        destination == null ||
+                                destination.hasRoute<BravoRoute.Dashboard>() ->
+                            OnyxTopTab.DASHBOARD
+
+                        destination.hasRoute<BravoRoute.Documents>() ->
+                            OnyxTopTab.DOCUMENTS
+
+                        destination.hasRoute<BravoRoute.Items>() ->
+                            OnyxTopTab.ITEMS
+
+                        destination.hasRoute<BravoRoute.Reports>() ->
+                            OnyxTopTab.REPORTS
+
+                        destination.hasRoute<BravoRoute.Settings>() ->
+                            OnyxTopTab.MORE
+
                         else -> null
                     }
 
                     fun navigateToHub(route: BravoRoute) {
                         navController.navigate(route) {
-                            popUpTo<BravoRoute.Dashboard> { saveState = true }
+                            popUpTo<BravoRoute.Dashboard> {
+                                saveState = true
+                            }
                             launchSingleTop = true
                             restoreState = true
                         }
                     }
 
-                    Column(modifier = Modifier.fillMaxSize()) {
+                    Column(
+                        modifier = Modifier.fillMaxSize()
+                    ) {
                         Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .then(
                                     if (currentHubTab != null) {
-                                        Modifier.consumeWindowInsets(WindowInsets.navigationBars)
+                                        Modifier.consumeWindowInsets(
+                                            WindowInsets.navigationBars
+                                        )
                                     } else {
                                         Modifier
                                     }
@@ -113,6 +189,7 @@ class MainActivity : ComponentActivity() {
                                 navController = navController,
                                 startDestination = BravoRoute.Dashboard
                             ) {
+
                                 composable<BravoRoute.Dashboard> {
                                     DashboardScreen(
                                         stats = dashboardStats,
@@ -122,7 +199,9 @@ class MainActivity : ComponentActivity() {
                                         warehouses = warehouses,
                                         documents = documents,
                                         movements = movements,
-                                        onNavigate = { route -> navController.navigate(route) }
+                                        onNavigate = { route ->
+                                            navController.navigate(route)
+                                        }
                                     )
                                 }
 
@@ -133,7 +212,9 @@ class MainActivity : ComponentActivity() {
                                         balances = balances,
                                         settings = settings,
                                         activeUser = activeUser,
-                                        onBack = { navController.popBackStack() }
+                                        onBack = {
+                                            navController.popBackStack()
+                                        }
                                     )
                                 }
 
@@ -143,12 +224,15 @@ class MainActivity : ComponentActivity() {
                                         warehouses = warehouses,
                                         balances = balances,
                                         activeUser = activeUser,
-                                        onBack = { navController.popBackStack() }
+                                        onBack = {
+                                            navController.popBackStack()
+                                        }
                                     )
                                 }
 
                                 composable<BravoRoute.Supply> { entry ->
                                     val route = entry.toRoute<BravoRoute.Supply>()
+
                                     SupplyScreen(
                                         draftId = route.draftId,
                                         viewModel = viewModel,
@@ -156,12 +240,15 @@ class MainActivity : ComponentActivity() {
                                         activeWarehouses = activeWarehouses,
                                         settings = settings,
                                         activeUser = activeUser,
-                                        onBack = { navController.popBackStack() }
+                                        onBack = {
+                                            navController.popBackStack()
+                                        }
                                     )
                                 }
 
                                 composable<BravoRoute.Dispatch> { entry ->
                                     val route = entry.toRoute<BravoRoute.Dispatch>()
+
                                     DispatchScreen(
                                         draftId = route.draftId,
                                         viewModel = viewModel,
@@ -169,12 +256,15 @@ class MainActivity : ComponentActivity() {
                                         activeWarehouses = activeWarehouses,
                                         settings = settings,
                                         activeUser = activeUser,
-                                        onBack = { navController.popBackStack() }
+                                        onBack = {
+                                            navController.popBackStack()
+                                        }
                                     )
                                 }
 
                                 composable<BravoRoute.Transfer> { entry ->
                                     val route = entry.toRoute<BravoRoute.Transfer>()
+
                                     TransferScreen(
                                         draftId = route.draftId,
                                         viewModel = viewModel,
@@ -182,12 +272,15 @@ class MainActivity : ComponentActivity() {
                                         activeWarehouses = activeWarehouses,
                                         settings = settings,
                                         activeUser = activeUser,
-                                        onBack = { navController.popBackStack() }
+                                        onBack = {
+                                            navController.popBackStack()
+                                        }
                                     )
                                 }
 
                                 composable<BravoRoute.Returns> { entry ->
                                     val route = entry.toRoute<BravoRoute.Returns>()
+
                                     ReturnsScreen(
                                         draftId = route.draftId,
                                         viewModel = viewModel,
@@ -195,12 +288,15 @@ class MainActivity : ComponentActivity() {
                                         warehouses = warehouses,
                                         settings = settings,
                                         activeUser = activeUser,
-                                        onBack = { navController.popBackStack() }
+                                        onBack = {
+                                            navController.popBackStack()
+                                        }
                                     )
                                 }
 
                                 composable<BravoRoute.Stocktaking> { entry ->
                                     val route = entry.toRoute<BravoRoute.Stocktaking>()
+
                                     StocktakingScreen(
                                         draftId = route.draftId,
                                         viewModel = viewModel,
@@ -208,7 +304,9 @@ class MainActivity : ComponentActivity() {
                                         activeWarehouses = activeWarehouses,
                                         settings = settings,
                                         activeUser = activeUser,
-                                        onBack = { navController.popBackStack() }
+                                        onBack = {
+                                            navController.popBackStack()
+                                        }
                                     )
                                 }
 
@@ -222,18 +320,32 @@ class MainActivity : ComponentActivity() {
                                         activeUser = activeUser,
                                         onEditDraft = { docType, docId ->
                                             val target = when (docType) {
-                                                DocumentType.SUPPLY -> BravoRoute.Supply(docId)
-                                                DocumentType.DISPATCH -> BravoRoute.Dispatch(docId)
-                                                DocumentType.TRANSFER -> BravoRoute.Transfer(docId)
-                                                DocumentType.RETURN_SUPPLY, DocumentType.RETURN_DISPATCH -> BravoRoute.Returns(docId)
-                                                DocumentType.STOCKTAKING -> BravoRoute.Stocktaking(docId)
+                                                DocumentType.SUPPLY ->
+                                                    BravoRoute.Supply(docId)
+
+                                                DocumentType.DISPATCH ->
+                                                    BravoRoute.Dispatch(docId)
+
+                                                DocumentType.TRANSFER ->
+                                                    BravoRoute.Transfer(docId)
+
+                                                DocumentType.RETURN_SUPPLY,
+                                                DocumentType.RETURN_DISPATCH ->
+                                                    BravoRoute.Returns(docId)
+
+                                                DocumentType.STOCKTAKING ->
+                                                    BravoRoute.Stocktaking(docId)
+
                                                 else -> null
                                             }
+
                                             if (target != null) {
                                                 navController.navigate(target)
                                             }
                                         },
-                                        onBack = { navController.popBackStack() }
+                                        onBack = {
+                                            navController.popBackStack()
+                                        }
                                     )
                                 }
 
@@ -246,7 +358,9 @@ class MainActivity : ComponentActivity() {
                                         documents = documents,
                                         settings = settings,
                                         activeUser = activeUser,
-                                        onBack = { navController.popBackStack() }
+                                        onBack = {
+                                            navController.popBackStack()
+                                        }
                                     )
                                 }
 
@@ -257,10 +371,24 @@ class MainActivity : ComponentActivity() {
                                         users = users,
                                         activeUser = activeUser,
                                         warehouses = warehouses,
-                                        onNavigateWarehouses = { navController.navigate(BravoRoute.Warehouses) },
-                                        onNavigateBackup = { navController.navigate(BravoRoute.Backup) },
-                                        onNavigateAuditLog = { navController.navigate(BravoRoute.AuditLog) },
-                                        onBack = { navController.popBackStack() }
+                                        onNavigateWarehouses = {
+                                            navController.navigate(
+                                                BravoRoute.Warehouses
+                                            )
+                                        },
+                                        onNavigateBackup = {
+                                            navController.navigate(
+                                                BravoRoute.Backup
+                                            )
+                                        },
+                                        onNavigateAuditLog = {
+                                            navController.navigate(
+                                                BravoRoute.AuditLog
+                                            )
+                                        },
+                                        onBack = {
+                                            navController.popBackStack()
+                                        }
                                     )
                                 }
 
@@ -275,7 +403,9 @@ class MainActivity : ComponentActivity() {
                                             app.resetContainer()
                                             recreate()
                                         },
-                                        onBack = { navController.popBackStack() }
+                                        onBack = {
+                                            navController.popBackStack()
+                                        }
                                     )
                                 }
 
@@ -283,7 +413,9 @@ class MainActivity : ComponentActivity() {
                                     AuditLogScreen(
                                         auditLogs = auditLogs,
                                         settings = settings,
-                                        onBack = { navController.popBackStack() }
+                                        onBack = {
+                                            navController.popBackStack()
+                                        }
                                     )
                                 }
                             }
@@ -294,14 +426,25 @@ class MainActivity : ComponentActivity() {
                                 selectedTab = currentHubTab,
                                 onSelectTab = { tab ->
                                     when (tab) {
-                                        OnyxTopTab.DASHBOARD -> navigateToHub(BravoRoute.Dashboard)
-                                        OnyxTopTab.DOCUMENTS -> navigateToHub(BravoRoute.Documents)
-                                        OnyxTopTab.ITEMS -> navigateToHub(BravoRoute.Items)
-                                        OnyxTopTab.REPORTS -> navigateToHub(BravoRoute.Reports)
-                                        OnyxTopTab.MORE -> showModulesSheet = true
+                                        OnyxTopTab.DASHBOARD ->
+                                            navigateToHub(BravoRoute.Dashboard)
+
+                                        OnyxTopTab.DOCUMENTS ->
+                                            navigateToHub(BravoRoute.Documents)
+
+                                        OnyxTopTab.ITEMS ->
+                                            navigateToHub(BravoRoute.Items)
+
+                                        OnyxTopTab.REPORTS ->
+                                            navigateToHub(BravoRoute.Reports)
+
+                                        OnyxTopTab.MORE ->
+                                            showModulesSheet = true
                                     }
                                 },
-                                onOpenModulesSheet = { showModulesSheet = true }
+                                onOpenModulesSheet = {
+                                    showModulesSheet = true
+                                }
                             )
                         }
                     }
@@ -317,7 +460,9 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             },
-                            onDismiss = { showModulesSheet = false }
+                            onDismiss = {
+                                showModulesSheet = false
+                            }
                         )
                     }
                 }
