@@ -151,7 +151,7 @@ class MainActivity : FragmentActivity() {
                             }
                         }
 
-                        BackHandlerCompat(showExitDialog) {
+                        BackHandlerCompat(unlocked) {
                             if (!navController.popBackStack()) showExitDialog = true
                         }
 
@@ -245,7 +245,12 @@ class MainActivity : FragmentActivity() {
                                             itemsCount = items.size,
                                             warehousesCount = warehouses.size,
                                             documentsCount = documents.size,
-                                            onRestoreComplete = { app.resetContainer(); recreate() },
+                                            onRestoreComplete = {
+                                                // The imported Room instance is already reopened by BackupManager.
+                                                // Clear flows bound to the previous instance before recreating the Activity.
+                                                viewModelStore.clear()
+                                                recreate()
+                                            },
                                             onBack = { navController.popBackStack() }
                                         )
                                     }
