@@ -1,6 +1,8 @@
 package com.bravo.warehouse
 
+import android.content.Intent
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.biometric.BiometricManager
@@ -55,7 +57,10 @@ import com.bravo.warehouse.ui.components.BiometricLoginSettingsDialog
 import com.bravo.warehouse.ui.components.OnyxBottomNavigationBar
 import com.bravo.warehouse.ui.components.OnyxModulesBottomSheet
 import com.bravo.warehouse.ui.components.OnyxTopTab
+import com.bravo.warehouse.ui.navigation.BackNavigationAction
 import com.bravo.warehouse.ui.navigation.BravoRoute
+import com.bravo.warehouse.ui.navigation.ExitConfirmationState
+import com.bravo.warehouse.ui.navigation.resolveBackNavigation
 import com.bravo.warehouse.ui.screens.AuditLogScreen
 import com.bravo.warehouse.ui.screens.BackupScreen
 import com.bravo.warehouse.ui.screens.DashboardScreen
@@ -116,7 +121,7 @@ class MainActivity : FragmentActivity() {
                 }
             }
 
-            var showExitDialog by remember { mutableStateOf(false) }
+            var exitConfirmation by remember { mutableStateOf(ExitConfirmationState()) }
 
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                 BravoWarehouseTheme {
@@ -149,10 +154,6 @@ class MainActivity : FragmentActivity() {
                                 launchSingleTop = true
                                 restoreState = true
                             }
-                        }
-
-                        BackHandlerCompat(unlocked) {
-                            if (!navController.popBackStack()) showExitDialog = true
                         }
 
                         Column(modifier = Modifier.fillMaxSize()) {
@@ -246,10 +247,16 @@ class MainActivity : FragmentActivity() {
                                             warehousesCount = warehouses.size,
                                             documentsCount = documents.size,
                                             onRestoreComplete = {
-                                                // The imported Room instance is already reopened by BackupManager.
-                                                // Clear flows bound to the previous instance before recreating the Activity.
-                                                viewModelStore.clear()
-                                                recreate()
+                                                Toast.makeText(
+                                                    this@MainActivity,
+                                                    "تمت استعادة النسخة الاحتياطية بنجاح",
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                                // Rebuild the app container and create a fresh Activity/ViewModelStore.
+                                                // Do not clear the live ViewModelStore during composition.
+                                                app.resetContainer()
+                                                startActivity(Intent(this@MainActivity, MainActivity::class.java))
+                                                finish()
                                             },
                                             onBack = { navController.popBackStack() }
                                         )
@@ -288,6 +295,22 @@ class MainActivity : FragmentActivity() {
                             }
                         }
 
+                        // Compose's NavHost also registers a BackHandler. Register this handler
+                        // after it so the home confirmation reliably wins at the root route.
+                        BackHandlerCompat(unlocked) {
+                            val action = resolveBackNavigation(
+                                isDashboard = destination?.hasRoute<BravoRoute.Dashboard>() == true,
+                                canNavigateBack = navController.previousBackStackEntry != null
+                            )
+                            if (action == BackNavigationAction.NAVIGATE_BACK) {
+                                if (!navController.popBackStack()) {
+                                    exitConfirmation = exitConfirmation.request()
+                                }
+                            } else {
+                                exitConfirmation = exitConfirmation.request()
+                            }
+                        }
+
                         if (showModulesSheet) {
                             OnyxModulesBottomSheet(
                                 onNavigate = { route ->
@@ -303,16 +326,21 @@ class MainActivity : FragmentActivity() {
                                 onDismiss = { showBiometricSettings = false }
                             )
                         }
-                        if (showExitDialog) {
+                        if (exitConfirmation.isVisible) {
                             AlertDialog(
-                                onDismissRequest = { showExitDialog = false },
+                                onDismissRequest = { exitConfirmation = exitConfirmation.cancel() },
                                 title = { Text("تأكيد الخروج") },
                                 text = { Text("هل تريد الخروج من التطبيق؟") },
                                 confirmButton = {
-                                    TextButton(onClick = { showExitDialog = false; finish() }) { Text("نعم، خروج") }
+                                    TextButton(onClick = {
+                                        exitConfirmation = exitConfirmation.confirm()
+                                        finish()
+                                    }) { Text("نعم، خروج") }
                                 },
                                 dismissButton = {
-                                    TextButton(onClick = { showExitDialog = false }) { Text("إلغاء") }
+                                    TextButton(onClick = {
+                                        exitConfirmation = exitConfirmation.cancel()
+                                    }) { Text("إلغاء") }
                                 }
                             )
                         }
@@ -360,7 +388,7 @@ private fun PinLockScreen(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(text = "براڤو برو", style = MaterialTheme.typography.headlineMedium)
-            Text(text = "أدخل رمز الدخول (PIN)", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 16.dp))
+            Text("أدخل رمز الدخول (PIN)", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 16.dp))
             OutlinedTextField(
                 value = pin,
                 onValueChange = { if (it.length <= 12 && it.all(Char::isDigit)) { pin = it; error = false } },
