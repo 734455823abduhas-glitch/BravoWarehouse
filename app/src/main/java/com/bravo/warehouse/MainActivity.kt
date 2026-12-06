@@ -1,6 +1,8 @@
 package com.bravo.warehouse
 
 import android.os.Bundle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
 import androidx.biometric.BiometricPrompt
@@ -75,7 +77,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdgeCompat()
+        enableEdgeToEdge()
 
         val app = application as BravoWarehouseApplication
 
@@ -382,19 +384,7 @@ private fun PinLockScreen(
     }
 }
 
-private fun FragmentActivity.enableEdgeToEdgeCompat() {
-    androidx.activity.enableEdgeToEdge(this)
-}
-
 @Composable
 private fun BackHandlerCompat(enabled: Boolean, onBack: () -> Unit) {
     androidx.activity.compose.BackHandler(enabled = enabled, onBack = onBack)
-}
-
-@Composable
-private fun androidx.activity.compose.setContent(
-    activity: FragmentActivity,
-    content: @Composable () -> Unit
-) {
-    activity.setContent(content)
 }
