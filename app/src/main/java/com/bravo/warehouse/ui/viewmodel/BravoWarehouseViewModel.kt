@@ -376,8 +376,12 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
         container.documentRepository.approveDocument(documentId, actor())
     }
 
-    suspend fun deleteDraft(documentId: Long) =
+    suspend fun deleteDraft(documentId: Long) {
+        check(activeUser.value.canApproveDocuments) {
+            "ليس لديك صلاحية حذف المسودات"
+        }
         container.documentRepository.deleteDraft(documentId, actor())
+    }
 
     suspend fun cancelApprovedDocument(documentId: Long, reason: String) {
         check(activeUser.value.canCancelDocuments) {
