@@ -3,12 +3,16 @@ package com.bravo.warehouse
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
+import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -25,6 +29,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -99,7 +104,6 @@ class MainActivity : FragmentActivity() {
             var unlocked by rememberSaveable { mutableStateOf(false) }
             var biometricRequested by rememberSaveable { mutableStateOf(false) }
 
-            // Read the saved biometric preference and keep it synchronized.
             var biometricEnabled by remember {
                 mutableStateOf(
                     FingerprintLoginPreferences.isEnabled(this@MainActivity)
@@ -112,19 +116,17 @@ class MainActivity : FragmentActivity() {
                     BiometricManager.BIOMETRIC_SUCCESS
             }
 
-            // Re-read the preference whenever the app returns to this activity.
-            androidx.compose.runtime.DisposableEffect(this@MainActivity) {
+            // تحديث حالة البصمة عند العودة إلى التطبيق.
+            DisposableEffect(this@MainActivity) {
                 val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
                     if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
                         biometricEnabled =
                             FingerprintLoginPreferences.isEnabled(this@MainActivity)
-                        if (unlocked) {
-                            unlocked = false
-                            biometricRequested = false
-                        }
                     }
                 }
+
                 lifecycle.addObserver(observer)
+
                 onDispose {
                     lifecycle.removeObserver(observer)
                 }
@@ -161,8 +163,8 @@ class MainActivity : FragmentActivity() {
                     if (!unlocked && activeUser.pinCode.isNotBlank()) {
                         PinLockScreen(
                             correctPin = activeUser.pinCode.trim(),
-                            biometricAvailable = biometricEnabled &&
-                                biometricAvailable,
+                            biometricAvailable =
+                                biometricEnabled && biometricAvailable,
                             onBiometric = {
                                 showBiometricPrompt {
                                     unlocked = true
@@ -181,6 +183,7 @@ class MainActivity : FragmentActivity() {
                         var showModulesSheet by remember {
                             mutableStateOf(false)
                         }
+
                         var showBiometricSettings by remember {
                             mutableStateOf(false)
                         }
@@ -262,7 +265,9 @@ class MainActivity : FragmentActivity() {
                                             balances,
                                             settings,
                                             activeUser
-                                        ) { navController.popBackStack() }
+                                        ) {
+                                            navController.popBackStack()
+                                        }
                                     }
 
                                     composable<BravoRoute.Warehouses> {
@@ -271,12 +276,15 @@ class MainActivity : FragmentActivity() {
                                             warehouses,
                                             balances,
                                             activeUser
-                                        ) { navController.popBackStack() }
+                                        ) {
+                                            navController.popBackStack()
+                                        }
                                     }
 
                                     composable<BravoRoute.Supply> { entry ->
                                         val route =
                                             entry.toRoute<BravoRoute.Supply>()
+
                                         SupplyScreen(
                                             route.draftId,
                                             viewModel,
@@ -284,12 +292,15 @@ class MainActivity : FragmentActivity() {
                                             activeWarehouses,
                                             settings,
                                             activeUser
-                                        ) { navController.popBackStack() }
+                                        ) {
+                                            navController.popBackStack()
+                                        }
                                     }
 
                                     composable<BravoRoute.Dispatch> { entry ->
                                         val route =
                                             entry.toRoute<BravoRoute.Dispatch>()
+
                                         DispatchScreen(
                                             route.draftId,
                                             viewModel,
@@ -297,12 +308,15 @@ class MainActivity : FragmentActivity() {
                                             activeWarehouses,
                                             settings,
                                             activeUser
-                                        ) { navController.popBackStack() }
+                                        ) {
+                                            navController.popBackStack()
+                                        }
                                     }
 
                                     composable<BravoRoute.Transfer> { entry ->
                                         val route =
                                             entry.toRoute<BravoRoute.Transfer>()
+
                                         TransferScreen(
                                             route.draftId,
                                             viewModel,
@@ -310,12 +324,15 @@ class MainActivity : FragmentActivity() {
                                             activeWarehouses,
                                             settings,
                                             activeUser
-                                        ) { navController.popBackStack() }
+                                        ) {
+                                            navController.popBackStack()
+                                        }
                                     }
 
                                     composable<BravoRoute.Returns> { entry ->
                                         val route =
                                             entry.toRoute<BravoRoute.Returns>()
+
                                         ReturnsScreen(
                                             route.draftId,
                                             viewModel,
@@ -323,12 +340,15 @@ class MainActivity : FragmentActivity() {
                                             warehouses,
                                             settings,
                                             activeUser
-                                        ) { navController.popBackStack() }
+                                        ) {
+                                            navController.popBackStack()
+                                        }
                                     }
 
                                     composable<BravoRoute.Stocktaking> { entry ->
                                         val route =
                                             entry.toRoute<BravoRoute.Stocktaking>()
+
                                         StocktakingScreen(
                                             route.draftId,
                                             viewModel,
@@ -336,7 +356,9 @@ class MainActivity : FragmentActivity() {
                                             activeWarehouses,
                                             settings,
                                             activeUser
-                                        ) { navController.popBackStack() }
+                                        ) {
+                                            navController.popBackStack()
+                                        }
                                     }
 
                                     composable<BravoRoute.Documents> {
@@ -367,6 +389,7 @@ class MainActivity : FragmentActivity() {
 
                                                     else -> null
                                                 }
+
                                                 if (target != null) {
                                                     navController.navigate(target)
                                                 }
@@ -386,7 +409,9 @@ class MainActivity : FragmentActivity() {
                                             documents,
                                             settings,
                                             activeUser
-                                        ) { navController.popBackStack() }
+                                        ) {
+                                            navController.popBackStack()
+                                        }
                                     }
 
                                     composable<BravoRoute.Settings> {
@@ -438,7 +463,9 @@ class MainActivity : FragmentActivity() {
                                         AuditLogScreen(
                                             auditLogs,
                                             settings
-                                        ) { navController.popBackStack() }
+                                        ) {
+                                            navController.popBackStack()
+                                        }
                                     }
                                 }
 
@@ -566,7 +593,9 @@ class MainActivity : FragmentActivity() {
         if (
             BiometricManager.from(this).canAuthenticate(BIOMETRIC_STRONG) !=
             BiometricManager.BIOMETRIC_SUCCESS
-        ) return
+        ) {
+            return
+        }
 
         val prompt = BiometricPrompt(
             this,
@@ -603,6 +632,7 @@ private fun PinLockScreen(
     var pin by rememberSaveable {
         mutableStateOf("")
     }
+
     var error by remember {
         mutableStateOf(false)
     }
@@ -681,6 +711,7 @@ private fun PinLockScreen(
                         Icons.Default.Fingerprint,
                         contentDescription = null
                     )
+
                     Text(
                         "الدخول بالبصمة",
                         modifier = Modifier.padding(start = 8.dp)
