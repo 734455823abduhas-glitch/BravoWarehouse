@@ -178,20 +178,29 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
         reorderLevel: Double,
         costPrice: Double?,
         description: String
-    ): Long = container.itemRepository.saveItem(
-        id = id,
-        code = code,
-        name = name,
-        category = category,
-        unit = unit,
-        reorderLevel = reorderLevel,
-        costPrice = costPrice,
-        description = description,
-        performedBy = actor()
-    )
+    ): Long {
+        check(activeUser.value.canManageMasterData) {
+            "ليس لديك صلاحية إدارة الأصناف"
+        }
+        return container.itemRepository.saveItem(
+            id = id,
+            code = code,
+            name = name,
+            category = category,
+            unit = unit,
+            reorderLevel = reorderLevel,
+            costPrice = costPrice,
+            description = description,
+            performedBy = actor()
+        )
+    }
 
-    suspend fun toggleItemActive(itemId: Long, active: Boolean) =
+    suspend fun toggleItemActive(itemId: Long, active: Boolean) {
+        check(activeUser.value.canManageMasterData) {
+            "ليس لديك صلاحية إدارة الأصناف"
+        }
         container.itemRepository.setItemActive(itemId, active, actor())
+    }
 
     // --- Warehouses ---
     suspend fun saveWarehouse(
@@ -201,24 +210,41 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
         location: String,
         description: String,
         isDefault: Boolean
-    ): Long = container.warehouseRepository.saveWarehouse(
-        id = id,
-        code = code,
-        name = name,
-        location = location,
-        description = description,
-        isDefault = isDefault,
-        performedBy = actor()
-    )
+    ): Long {
+        check(activeUser.value.canManageMasterData) {
+            "ليس لديك صلاحية إدارة المخازن"
+        }
+        return container.warehouseRepository.saveWarehouse(
+            id = id,
+            code = code,
+            name = name,
+            location = location,
+            description = description,
+            isDefault = isDefault,
+            performedBy = actor()
+        )
+    }
 
-    suspend fun setDefaultWarehouse(warehouseId: Long) =
+    suspend fun setDefaultWarehouse(warehouseId: Long) {
+        check(activeUser.value.canManageMasterData) {
+            "ليس لديك صلاحية إدارة المخازن"
+        }
         container.warehouseRepository.setDefaultWarehouse(warehouseId, actor())
+    }
 
-    suspend fun toggleWarehouseActive(warehouseId: Long, active: Boolean) =
+    suspend fun toggleWarehouseActive(warehouseId: Long, active: Boolean) {
+        check(activeUser.value.canManageMasterData) {
+            "ليس لديك صلاحية إدارة المخازن"
+        }
         container.warehouseRepository.setWarehouseActive(warehouseId, active, actor())
+    }
 
-    suspend fun deleteWarehouse(warehouseId: Long) =
+    suspend fun deleteWarehouse(warehouseId: Long) {
+        check(activeUser.value.canManageMasterData) {
+            "ليس لديك صلاحية إدارة المخازن"
+        }
         container.warehouseRepository.deleteWarehouse(warehouseId, actor())
+    }
 
     // --- Documents & Operations ---
     suspend fun generateDocumentNumber(type: String): String =
@@ -322,7 +348,9 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
         documentDate: Long = System.currentTimeMillis(),
         lines: List<DraftLineInput>
     ): Long {
-        check(activeUser.value.canApproveDocuments) { "ليس لديك صلاحية اعتماد المستندات" }
+        check(activeUser.value.canApproveDocuments) {
+            "ليس لديك صلاحية اعتماد المستندات"
+        }
         val savedId = saveDraft(
             documentId = documentId,
             documentNumber = documentNumber,
@@ -342,7 +370,9 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
     }
 
     suspend fun approveExistingDraft(documentId: Long) {
-        check(activeUser.value.canApproveDocuments) { "ليس لديك صلاحية اعتماد المستندات" }
+        check(activeUser.value.canApproveDocuments) {
+            "ليس لديك صلاحية اعتماد المستندات"
+        }
         container.documentRepository.approveDocument(documentId, actor())
     }
 
@@ -350,7 +380,9 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
         container.documentRepository.deleteDraft(documentId, actor())
 
     suspend fun cancelApprovedDocument(documentId: Long, reason: String) {
-        check(activeUser.value.canCancelDocuments) { "ليس لديك صلاحية إلغاء المستندات المعتمدة" }
+        check(activeUser.value.canCancelDocuments) {
+            "ليس لديك صلاحية إلغاء المستندات المعتمدة"
+        }
         container.documentRepository.cancelApprovedDocument(documentId, reason, actor())
     }
 
@@ -362,7 +394,9 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
         currencySymbol: String,
         stagnantDaysThreshold: Int
     ) {
-        check(activeUser.value.canManageBackupAndSettings) { "ليس لديك صلاحية تعديل الإعدادات" }
+        check(activeUser.value.canManageBackupAndSettings) {
+            "ليس لديك صلاحية تعديل الإعدادات"
+        }
         container.settingsRepository.updateSettings(
             factoryName = factoryName,
             dateFormat = dateFormat,
@@ -374,12 +408,16 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
     }
 
     suspend fun saveCustomLogo(context: Context, uri: Uri) {
-        check(activeUser.value.canManageBackupAndSettings) { "ليس لديك صلاحية تعديل الشعار" }
+        check(activeUser.value.canManageBackupAndSettings) {
+            "ليس لديك صلاحية تعديل الشعار"
+        }
         container.settingsRepository.saveCustomLogoFromUri(context, uri, actor())
     }
 
     suspend fun clearCustomLogo(context: Context) {
-        check(activeUser.value.canManageBackupAndSettings) { "ليس لديك صلاحية تعديل الشعار" }
+        check(activeUser.value.canManageBackupAndSettings) {
+            "ليس لديك صلاحية تعديل الشعار"
+        }
         container.settingsRepository.clearCustomLogo(context, actor())
     }
 
@@ -399,7 +437,9 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
         canManageBackupAndSettings: Boolean,
         isActive: Boolean
     ): Long {
-        check(activeUser.value.role == UserRole.ADMIN) { "إدارة المستخدمين متاحة لمدير النظام فقط" }
+        check(activeUser.value.role == UserRole.ADMIN) {
+            "إدارة المستخدمين متاحة لمدير النظام فقط"
+        }
         return container.settingsRepository.saveUser(
             id = id,
             username = username,
@@ -417,12 +457,16 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
     }
 
     suspend fun exportBackup(context: Context, uri: Uri) {
-        check(activeUser.value.canManageBackupAndSettings) { "ليس لديك صلاحية تصدير النسخ الاحتياطية" }
+        check(activeUser.value.canManageBackupAndSettings) {
+            "ليس لديك صلاحية تصدير النسخ الاحتياطية"
+        }
         BackupManager.exportBackup(context, uri, actor())
     }
 
     suspend fun importBackup(context: Context, uri: Uri) {
-        check(activeUser.value.canManageBackupAndSettings) { "ليس لديك صلاحية استعادة النسخ الاحتياطية" }
+        check(activeUser.value.canManageBackupAndSettings) {
+            "ليس لديك صلاحية استعادة النسخ الاحتياطية"
+        }
         BackupManager.importBackup(context, uri, actor())
     }
 
