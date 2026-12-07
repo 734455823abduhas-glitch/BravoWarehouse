@@ -80,34 +80,27 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
     val auditLogs: StateFlow<List<AuditLogEntity>> = container.settingsRepository.observeRecentAuditLogs()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    // لا تمنح أي صلاحيات قبل تحميل المستخدم الحقيقي والتحقق من هويته.
+    private val lockedUser = UserEntity(
+        id = -1L,
+        username = "",
+        fullName = "جارٍ تحميل المستخدم",
+        role = UserRole.ADMIN,
+        canManageMasterData = false,
+        canApproveDocuments = false,
+        canCancelDocuments = false,
+        canExportReports = false,
+        canManageBackupAndSettings = false
+    )
+
     val activeUser: StateFlow<UserEntity> = combine(users, settings) { userList, s ->
-        userList.firstOrNull { it.id == s.activeUserId && it.isActive }
-            ?: userList.firstOrNull { it.isActive }
-            ?: UserEntity(
-                id = 1L,
-                username = "admin",
-                fullName = "مدير النظام",
-                role = UserRole.ADMIN,
-                canManageMasterData = true,
-                canApproveDocuments = true,
-                canCancelDocuments = true,
-                canExportReports = true,
-                canManageBackupAndSettings = true
-            )
+        userList.firstOrNull {
+            it.id == s.activeUserId && it.isActive
+        } ?: lockedUser
     }.stateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(5000),
-        UserEntity(
-            id = 1L,
-            username = "admin",
-            fullName = "مدير النظام",
-            role = UserRole.ADMIN,
-            canManageMasterData = true,
-            canApproveDocuments = true,
-            canCancelDocuments = true,
-            canExportReports = true,
-            canManageBackupAndSettings = true
-        )
+        lockedUser
     )
 
     val dashboardStats: StateFlow<DashboardStats> = combine(
@@ -116,6 +109,7 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
         balances,
         movements
     ) { itemList, warehouseList, balanceList, movementList ->
+
         val activeItemsOnly = itemList.filter { it.isActive }
         val activeWarehousesOnly = warehouseList.filter { it.isActive }
 
@@ -123,11 +117,14 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
             .mapValues { (_, list) -> list.sumOf { it.balance } }
 
         val totalQty = balanceList.sumOf { it.balance }
+
         var totalValue = 0.0
         var valuedCount = 0
+
         for (item in itemList) {
             val qty = balanceByItem[item.id] ?: 0.0
             val cost = item.costPrice
+
             if (cost != null && cost > 0.0 && qty > 0.0) {
                 totalValue += qty * cost
                 valuedCount++
@@ -145,9 +142,11 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
         val supplyQty = movementList
             .filter { it.movementType == MovementType.IN }
             .sumOf { it.quantity }
+
         val dispatchQty = movementList
             .filter { it.movementType == MovementType.OUT }
             .sumOf { it.quantity }
+
         val transferQty = movementList
             .filter { it.movementType == MovementType.TRANSFER_OUT }
             .sumOf { it.quantity }
@@ -169,6 +168,7 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
     private fun actor(): String = activeUser.value.fullName
 
     // --- Items ---
+
     suspend fun saveItem(
         id: Long = 0L,
         code: String,
@@ -182,6 +182,7 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
         check(activeUser.value.canManageMasterData) {
             "ليس لديك صلاحية إدارة الأصناف"
         }
+
         return container.itemRepository.saveItem(
             id = id,
             code = code,
@@ -199,10 +200,12 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
         check(activeUser.value.canManageMasterData) {
             "ليس لديك صلاحية إدارة الأصناف"
         }
+
         container.itemRepository.setItemActive(itemId, active, actor())
     }
 
     // --- Warehouses ---
+
     suspend fun saveWarehouse(
         id: Long = 0L,
         code: String,
@@ -214,6 +217,7 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
         check(activeUser.value.canManageMasterData) {
             "ليس لديك صلاحية إدارة المخازن"
         }
+
         return container.warehouseRepository.saveWarehouse(
             id = id,
             code = code,
@@ -229,6 +233,7 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
         check(activeUser.value.canManageMasterData) {
             "ليس لديك صلاحية إدارة المخازن"
         }
+
         container.warehouseRepository.setDefaultWarehouse(warehouseId, actor())
     }
 
@@ -236,6 +241,7 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
         check(activeUser.value.canManageMasterData) {
             "ليس لديك صلاحية إدارة المخازن"
         }
+
         container.warehouseRepository.setWarehouseActive(warehouseId, active, actor())
     }
 
@@ -243,10 +249,12 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
         check(activeUser.value.canManageMasterData) {
             "ليس لديك صلاحية إدارة المخازن"
         }
+
         container.warehouseRepository.deleteWarehouse(warehouseId, actor())
     }
 
     // --- Documents & Operations ---
+
     suspend fun generateDocumentNumber(type: String): String =
         container.documentRepository.generateDocumentNumber(type)
 
@@ -262,15 +270,16 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
     suspend fun getBalance(itemId: Long, warehouseId: Long): Double =
         container.stockMovementRepository.getBalance(itemId, warehouseId)
 
-    /**
-     * Returns only active items that have recorded movements (or non-zero balance) in [warehouseId],
-     * paired with their independent book balance in that specific warehouse.
-     */
-    suspend fun getStocktakingItemsForWarehouse(warehouseId: Long): List<Pair<ItemEntity, Double>> {
+    suspend fun getStocktakingItemsForWarehouse(
+        warehouseId: Long
+    ): List<Pair<ItemEntity, Double>> {
+
         val active = container.itemRepository.getActiveItems()
+
         val itemIdsInWarehouse = container.stockMovementRepository
             .getItemIdsWithMovementsInWarehouse(warehouseId)
             .toSet()
+
         return active
             .filter { it.id in itemIdsInWarehouse }
             .map { item ->
@@ -278,19 +287,20 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
             }
     }
 
-    /**
-     * Returns active items eligible for manual stocktaking addition in [warehouseId]:
-     * items with movements/balance in [warehouseId], or brand-new items not yet moved in any warehouse.
-     * Items dedicated to other warehouses with zero movements/balance in [warehouseId] are excluded.
-     */
-    suspend fun getManualStocktakingCandidatesForWarehouse(warehouseId: Long): List<ItemEntity> {
+    suspend fun getManualStocktakingCandidatesForWarehouse(
+        warehouseId: Long
+    ): List<ItemEntity> {
+
         val active = container.itemRepository.getActiveItems()
+
         val itemIdsInWarehouse = container.stockMovementRepository
             .getItemIdsWithMovementsInWarehouse(warehouseId)
             .toSet()
+
         val allMovedItemIds = container.stockMovementRepository
             .getAllItemIdsWithAnyMovement()
             .toSet()
+
         return active.filter { item ->
             item.id in itemIdsInWarehouse || item.id !in allMovedItemIds
         }
@@ -348,9 +358,11 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
         documentDate: Long = System.currentTimeMillis(),
         lines: List<DraftLineInput>
     ): Long {
+
         check(activeUser.value.canApproveDocuments) {
             "ليس لديك صلاحية اعتماد المستندات"
         }
+
         val savedId = saveDraft(
             documentId = documentId,
             documentNumber = documentNumber,
@@ -365,7 +377,9 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
             documentDate = documentDate,
             lines = lines
         )
+
         container.documentRepository.approveDocument(savedId, actor())
+
         return savedId
     }
 
@@ -373,6 +387,7 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
         check(activeUser.value.canApproveDocuments) {
             "ليس لديك صلاحية اعتماد المستندات"
         }
+
         container.documentRepository.approveDocument(documentId, actor())
     }
 
@@ -380,6 +395,7 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
         check(activeUser.value.canApproveDocuments) {
             "ليس لديك صلاحية حذف المسودات"
         }
+
         container.documentRepository.deleteDraft(documentId, actor())
     }
 
@@ -387,10 +403,16 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
         check(activeUser.value.canCancelDocuments) {
             "ليس لديك صلاحية إلغاء المستندات المعتمدة"
         }
-        container.documentRepository.cancelApprovedDocument(documentId, reason, actor())
+
+        container.documentRepository.cancelApprovedDocument(
+            documentId,
+            reason,
+            actor()
+        )
     }
 
     // --- Settings, Users, Backup ---
+
     suspend fun updateSettings(
         factoryName: String,
         dateFormat: String,
@@ -401,6 +423,7 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
         check(activeUser.value.canManageBackupAndSettings) {
             "ليس لديك صلاحية تعديل الإعدادات"
         }
+
         container.settingsRepository.updateSettings(
             factoryName = factoryName,
             dateFormat = dateFormat,
@@ -415,6 +438,7 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
         check(activeUser.value.canManageBackupAndSettings) {
             "ليس لديك صلاحية تعديل الشعار"
         }
+
         container.settingsRepository.saveCustomLogoFromUri(context, uri, actor())
     }
 
@@ -422,6 +446,7 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
         check(activeUser.value.canManageBackupAndSettings) {
             "ليس لديك صلاحية تعديل الشعار"
         }
+
         container.settingsRepository.clearCustomLogo(context, actor())
     }
 
@@ -441,9 +466,14 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
         canManageBackupAndSettings: Boolean,
         isActive: Boolean
     ): Long {
-        check(activeUser.value.role == UserRole.ADMIN) {
+
+        check(
+            activeUser.value.id > 0L &&
+            activeUser.value.role == UserRole.ADMIN
+        ) {
             "إدارة المستخدمين متاحة لمدير النظام فقط"
         }
+
         return container.settingsRepository.saveUser(
             id = id,
             username = username,
@@ -464,6 +494,7 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
         check(activeUser.value.canManageBackupAndSettings) {
             "ليس لديك صلاحية تصدير النسخ الاحتياطية"
         }
+
         BackupManager.exportBackup(context, uri, actor())
     }
 
@@ -471,10 +502,12 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
         check(activeUser.value.canManageBackupAndSettings) {
             "ليس لديك صلاحية استعادة النسخ الاحتياطية"
         }
+
         BackupManager.importBackup(context, uri, actor())
     }
 
     class Factory(private val container: AppContainer) : ViewModelProvider.Factory {
+
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             return BravoWarehouseViewModel(container) as T
