@@ -59,6 +59,7 @@ private enum class ReportKind(val label: String) {
     ITEM_LEDGER("حركة صنف"),
     SUPPLY("تقرير الوارد"),
     DISPATCH("تقرير المنصرف"),
+    CONSUMPTION("تحليل الاستهلاك"),
     TRANSFERS("تقرير التحويلات"),
     RETURNS("تقرير المرتجعات"),
     STOCKTAKING("تقرير الجرد"),
@@ -725,7 +726,6 @@ private fun buildReportData(
                 "المخزن", "الكمية", "الرصيد التراكمي"
             )
 
-            // جميع الحركات المطابقة للصنف والمخزن، قبل تطبيق الفترة الزمنية
             val relevantMovements = movements
                 .filter { m ->
                     (warehouseFilter == null || m.warehouseId == warehouseFilter.id) &&
@@ -738,7 +738,6 @@ private fun buildReportData(
 
             val runningByKey = mutableMapOf<Pair<Long, Long>, Double>()
 
-            // احتساب الرصيد الافتتاحي من الحركات السابقة لتاريخ البداية
             if (fromDate != null) {
                 relevantMovements
                     .filter { it.movementDate < fromDate }
@@ -752,10 +751,8 @@ private fun buildReportData(
                     }
             }
 
-            val ledgerTotalsByUnit =
-                linkedMapOf<String, DoubleArray>()
+            val ledgerTotalsByUnit = linkedMapOf<String, DoubleArray>()
 
-            // حركات الفترة المحددة
             val rows = relevantMovements
                 .filter { inDateRange(it.movementDate) }
                 .mapNotNull { m ->
@@ -952,6 +949,160 @@ private fun buildReportData(
             BuiltReport(kind.label, subtitle, headers, rows, exportRows)
         }
 
+        ReportKind.CONSUMPTION -> {
+            val now = System.currentTimeMillis()
+            val dayMillis = 86_400_000L
+
+            // الفترة الافتراضية: آخر 30 يوماً.
+            // عند اختيار تاريخ نهاية فقط، نرجع 30 يوماً إلى الخلف منه.
+            val periodEnd = toDate?.plus(dayMillis - 1L) ?: now
+            val periodStart = fromDate
+                ?: (periodEnd - (30L * dayMillis))
+
+            val safeStart = minOf(periodStart, periodEnd)
+            val safeEnd = maxOf(periodStart, periodEnd)
+
+            val periodDuration = (safeEnd - safeStart + 1L).coerceAtLeast(1L)
+            val periodDays = ((periodDuration + dayMillis - 1L) / dayMillis)
+                .coerceAtLeast(1L)
+
+            val periodSubtitle = listOf(
+                subtitle,
+                "فترة التحليل: ${DateTimeUtils.formatDate(safeStart, settings.dateFormat)} إلى ${DateTimeUtils.formatDate(safeEnd, settings.dateFormat)}",
+                "عدد الأيام: $periodDays"
+            ).filter { it.isNotBlank() }.joinToString(" • ")
+
+            // لا يحتسب إلا مستندات الصرف المعتمدة.
+            // المستند الملغى لا يمر من هذا الشرط.
+            val approvedDispatchIds = documents
+                .asSequence()
+                .filter {
+                    it.document.documentType == DocumentType.DISPATCH &&
+                        it.document.status == DocumentStatus.APPROVED
+                }
+                .map { it.document.id }
+                .toSet()
+
+            // حركات OUT فقط، المرتبطة بمستند صرف معتمد.
+            // لا تدخل التحويلات أو المرتجعات أو الجرد أو العكس.
+            val consumptionByItem = movements
+                .asSequence()
+                .filter { movement ->
+                    movement.movementType == MovementType.OUT &&
+                        movement.documentId in approvedDispatchIds &&
+                        movement.movementDate >= safeStart &&
+                        movement.movementDate <= safeEnd &&
+                        (warehouseFilter == null || movement.warehouseId == warehouseFilter.id) &&
+                        (itemFilter == null || movement.itemId == itemFilter.id)
+                }
+                .groupBy { it.itemId }
+                .mapValues { (_, itemMovements) ->
+                    itemMovements.sumOf { it.quantity }
+                }
+
+            // الرصيد الحالي حسب المخزن المحدد، أو مجموع كل المخازن.
+            val currentBalanceByItem = balances
+                .asSequence()
+                .filter { balance ->
+                    warehouseFilter == null || balance.warehouseId == warehouseFilter.id
+                }
+                .groupBy { it.itemId }
+                .mapValues { (_, itemBalances) ->
+                    itemBalances.sumOf { it.balance }
+                }
+
+            val headers = listOf(
+                "الكود",
+                "الصنف",
+                "الوحدة",
+                "الرصيد الحالي",
+                "استهلاك الفترة",
+                "المتوسط اليومي",
+                "المتوسط الشهري",
+                "تغطية المخزون (يوم)",
+                "النفاد المتوقع",
+                "كمية إعادة الطلب"
+            )
+
+            val rows = items
+                .asSequence()
+                .filter { itemFilter == null || it.id == itemFilter.id }
+                .mapNotNull { item ->
+                    val consumed = consumptionByItem[item.id] ?: 0.0
+                    val currentBalance = currentBalanceByItem[item.id] ?: 0.0
+
+                    // إظهار الصنف إذا كان له استهلاك أو رصيد،
+                    // أو إذا اختاره المستخدم مباشرة.
+                    if (consumed <= 0.0 && kotlin.math.abs(currentBalance) < 1e-9 && itemFilter == null) {
+                        return@mapNotNull null
+                    }
+
+                    val dailyAverage = consumed / periodDays.toDouble()
+                    val monthlyAverage = dailyAverage * 30.0
+
+                    val coverageDays = if (dailyAverage > 0.0) {
+                        currentBalance.coerceAtLeast(0.0) / dailyAverage
+                    } else {
+                        null
+                    }
+
+                    val expectedStockout = coverageDays?.let { days ->
+                        now + (days * dayMillis).toLong()
+                    }
+
+                    val reorderSuggestion =
+                        (item.reorderLevel - currentBalance).coerceAtLeast(0.0)
+
+                    val warehouseName = warehouseFilter?.name.orEmpty()
+
+                    if (!matchesQuery(
+                            item.code,
+                            item.name,
+                            item.category,
+                            item.unit,
+                            warehouseName
+                        )
+                    ) {
+                        return@mapNotNull null
+                    }
+
+                    ReportRowEntry(
+                        values = listOf(
+                            item.code,
+                            item.name,
+                            item.unit,
+                            DateTimeUtils.formatQty(currentBalance),
+                            DateTimeUtils.formatQty(consumed),
+                            DateTimeUtils.formatQty(dailyAverage),
+                            DateTimeUtils.formatQty(monthlyAverage),
+                            coverageDays?.let {
+                                DateTimeUtils.formatQty(it)
+                            } ?: "—",
+                            expectedStockout?.let {
+                                DateTimeUtils.formatDate(it, settings.dateFormat)
+                            } ?: "—",
+                            DateTimeUtils.formatQty(reorderSuggestion)
+                        )
+                    )
+                }
+                .sortedBy { entry ->
+                    val coverageText = entry.values.getOrNull(7).orEmpty()
+                    if (coverageText == "—") {
+                        Double.POSITIVE_INFINITY
+                    } else {
+                        coverageText.toDoubleOrNull() ?: Double.POSITIVE_INFINITY
+                    }
+                }
+                .toList()
+
+            BuiltReport(
+                title = "تقرير تحليل الاستهلاك",
+                subtitle = periodSubtitle,
+                headers = headers,
+                rowEntries = rows
+            )
+        }
+
         ReportKind.STOCKTAKING -> {
             val headers = listOf("رقم الجرد", "التاريخ", "المخزن", "الصنف", "الدفتري", "الفعلي", "الفرق")
             val rows = mutableListOf<ReportRowEntry>()
@@ -979,89 +1130,4 @@ private fun buildReportData(
                                         values = listOf(
                                             d.documentNumber,
                                             DateTimeUtils.formatDate(d.documentDate, settings.dateFormat),
-                                            whName,
-                                            item?.name ?: "#${l.itemId}",
-                                            DateTimeUtils.formatQty(sys),
-                                            DateTimeUtils.formatQty(act),
-                                            (if (diff > 0) "+" else "") + DateTimeUtils.formatQty(diff)
-                                        ),
-                                        documentId = d.id
-                                    )
-                                )
-                            }
-                        }
-                }
-            BuiltReport("تقرير الجرد والتسويات", subtitle, headers, rows)
-        }
-
-        ReportKind.LOW_STOCK -> {
-            val headers = listOf("الكود", "الصنف", "الوحدة", "الرصيد", "حد إعادة الطلب", "النقص")
-            val warehouseBalances = balances
-                .filter { warehouseFilter == null || it.warehouseId == warehouseFilter.id }
-            val warehouseItemIds = warehouseBalances.map { it.itemId }.toSet()
-            val totalByItem = warehouseBalances
-                .groupBy { it.itemId }
-                .mapValues { (_, list) -> list.sumOf { it.balance } }
-            val rows = items
-                .filter { item ->
-                    item.isActive &&
-                        item.reorderLevel > 0.0 &&
-                        (itemFilter == null || item.id == itemFilter.id) &&
-                        (warehouseFilter == null || item.id in warehouseItemIds)
-                }
-                .mapNotNull { item ->
-                    val bal = totalByItem[item.id] ?: 0.0
-                    if (bal > item.reorderLevel) return@mapNotNull null
-                    if (!matchesQuery(item.code, item.name)) return@mapNotNull null
-                    val deficit = (item.reorderLevel - bal).coerceAtLeast(0.0)
-                    ReportRowEntry(
-                        values = listOf(
-                            item.code,
-                            item.name,
-                            item.unit,
-                            DateTimeUtils.formatQty(bal),
-                            DateTimeUtils.formatQty(item.reorderLevel),
-                            DateTimeUtils.formatQty(deficit)
-                        )
-                    )
-                }
-            BuiltReport("تقرير الأصناف منخفضة المخزون", subtitle, headers, rows)
-        }
-
-        ReportKind.STAGNANT -> {
-            val thresholdMillis = settings.stagnantDaysThreshold * 86_400_000L
-            val now = System.currentTimeMillis()
-            val lastMoveByItem = movements
-                .filter { warehouseFilter == null || it.warehouseId == warehouseFilter.id }
-                .groupBy { it.itemId }
-                .mapValues { (_, list) -> list.maxOf { it.movementDate } }
-            val totalByItem = balances
-                .filter { warehouseFilter == null || it.warehouseId == warehouseFilter.id }
-                .groupBy { it.itemId }
-                .mapValues { (_, list) -> list.sumOf { it.balance } }
-
-            val headers = listOf("الكود", "الصنف", "الرصيد الحالي", "آخر حركة", "الحالة")
-            val rows = items
-                .filter { it.isActive && (itemFilter == null || it.id == itemFilter.id) }
-                .mapNotNull { item ->
-                    val bal = totalByItem[item.id] ?: 0.0
-                    if (bal <= 0.0) return@mapNotNull null
-                    val lastMove = lastMoveByItem[item.id]
-                    val isStagnant = lastMove == null || (now - lastMove) >= thresholdMillis
-                    if (!isStagnant) return@mapNotNull null
-                    if (!matchesQuery(item.code, item.name)) return@mapNotNull null
-                    val daysIdle = lastMove?.let { ((now - it) / 86_400_000L).toInt() }
-                    ReportRowEntry(
-                        values = listOf(
-                            item.code,
-                            item.name,
-                            "${DateTimeUtils.formatQty(bal)} ${item.unit}",
-                            lastMove?.let { DateTimeUtils.formatDate(it, settings.dateFormat) } ?: "لم يتحرك",
-                            daysIdle?.let { "راكد منذ $it يوم" } ?: "راكد"
-                        )
-                    )
-                }
-            BuiltReport("تقرير الأصناف الراكدة (${settings.stagnantDaysThreshold}+ يوم)", subtitle, headers, rows)
-        }
-    }
-}
+                                            wh
