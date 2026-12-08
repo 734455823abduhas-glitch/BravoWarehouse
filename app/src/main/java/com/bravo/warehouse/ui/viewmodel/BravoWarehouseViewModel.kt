@@ -42,7 +42,9 @@ data class DashboardStats(
     val recentMovements: List<StockMovementEntity> = emptyList()
 )
 
-class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel() {
+class BravoWarehouseViewModel(
+    private val container: AppContainer
+) : ViewModel() {
 
     val isDarkMode: StateFlow<Boolean> = container.isDarkMode
 
@@ -50,35 +52,85 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
         container.setDarkMode(enabled)
     }
 
-    val items: StateFlow<List<ItemEntity>> = container.itemRepository.observeAllItems()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val items: StateFlow<List<ItemEntity>> =
+        container.itemRepository.observeAllItems()
+            .stateIn(
+                viewModelScope,
+                SharingStarted.WhileSubscribed(5000),
+                emptyList()
+            )
 
-    val activeItems: StateFlow<List<ItemEntity>> = container.itemRepository.observeActiveItems()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val activeItems: StateFlow<List<ItemEntity>> =
+        container.itemRepository.observeActiveItems()
+            .stateIn(
+                viewModelScope,
+                SharingStarted.WhileSubscribed(5000),
+                emptyList()
+            )
 
-    val warehouses: StateFlow<List<WarehouseEntity>> = container.warehouseRepository.observeAllWarehouses()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val warehouses: StateFlow<List<WarehouseEntity>> =
+        container.warehouseRepository.observeAllWarehouses()
+            .stateIn(
+                viewModelScope,
+                SharingStarted.WhileSubscribed(5000),
+                emptyList()
+            )
 
-    val activeWarehouses: StateFlow<List<WarehouseEntity>> = container.warehouseRepository.observeActiveWarehouses()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val activeWarehouses: StateFlow<List<WarehouseEntity>> =
+        container.warehouseRepository.observeActiveWarehouses()
+            .stateIn(
+                viewModelScope,
+                SharingStarted.WhileSubscribed(5000),
+                emptyList()
+            )
 
-    val documents: StateFlow<List<DocumentWithLines>> = container.documentRepository.observeAllDocumentsWithLines()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val documents: StateFlow<List<DocumentWithLines>> =
+        container.documentRepository.observeAllDocumentsWithLines()
+            .stateIn(
+                viewModelScope,
+                SharingStarted.WhileSubscribed(5000),
+                emptyList()
+            )
 
-    val movements: StateFlow<List<StockMovementEntity>> = container.stockMovementRepository.observeAllMovements()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val movements: StateFlow<List<StockMovementEntity>> =
+        container.stockMovementRepository.observeAllMovements()
+            .stateIn(
+                viewModelScope,
+                SharingStarted.WhileSubscribed(5000),
+                emptyList()
+            )
 
-    val balances: StateFlow<List<ItemWarehouseBalanceTuple>> = container.stockMovementRepository.observeAllItemWarehouseBalances()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val balances: StateFlow<List<ItemWarehouseBalanceTuple>> =
+        container.stockMovementRepository.observeAllItemWarehouseBalances()
+            .stateIn(
+                viewModelScope,
+                SharingStarted.WhileSubscribed(5000),
+                emptyList()
+            )
 
-    val users: StateFlow<List<UserEntity>> = container.settingsRepository.observeAllUsers()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val users: StateFlow<List<UserEntity>> =
+        container.settingsRepository.observeAllUsers()
+            .stateIn(
+                viewModelScope,
+                SharingStarted.WhileSubscribed(5000),
+                emptyList()
+            )
 
-    val settings: StateFlow<FactorySettingsEntity> = container.settingsRepository.observeSettings()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), FactorySettingsEntity())
+    val settings: StateFlow<FactorySettingsEntity> =
+        container.settingsRepository.observeSettings()
+            .stateIn(
+                viewModelScope,
+                SharingStarted.WhileSubscribed(5000),
+                FactorySettingsEntity()
+            )
 
-    val auditLogs: StateFlow<List<AuditLogEntity>> = container.settingsRepository.observeRecentAuditLogs()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val auditLogs: StateFlow<List<AuditLogEntity>> =
+        container.settingsRepository.observeRecentAuditLogs()
+            .stateIn(
+                viewModelScope,
+                SharingStarted.WhileSubscribed(5000),
+                emptyList()
+            )
 
     // لا تمنح أي صلاحيات قبل تحميل المستخدم الحقيقي والتحقق من هويته.
     private val lockedUser = UserEntity(
@@ -93,79 +145,90 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
         canManageBackupAndSettings = false
     )
 
-    val activeUser: StateFlow<UserEntity> = combine(users, settings) { userList, s ->
-        userList.firstOrNull {
-            it.id == s.activeUserId && it.isActive
-        } ?: lockedUser
-    }.stateIn(
-        viewModelScope,
-        SharingStarted.WhileSubscribed(5000),
-        lockedUser
-    )
-
-    val dashboardStats: StateFlow<DashboardStats> = combine(
-        items,
-        warehouses,
-        balances,
-        movements
-    ) { itemList, warehouseList, balanceList, movementList ->
-
-        val activeItemsOnly = itemList.filter { it.isActive }
-        val activeWarehousesOnly = warehouseList.filter { it.isActive }
-
-        val balanceByItem = balanceList.groupBy { it.itemId }
-            .mapValues { (_, list) -> list.sumOf { it.balance } }
-
-        val totalQty = balanceList.sumOf { it.balance }
-
-        var totalValue = 0.0
-        var valuedCount = 0
-
-        for (item in itemList) {
-            val qty = balanceByItem[item.id] ?: 0.0
-            val cost = item.costPrice
-
-            if (cost != null && cost > 0.0 && qty > 0.0) {
-                totalValue += qty * cost
-                valuedCount++
-            }
-        }
-
-        val alerts = activeItemsOnly
-            .filter { it.reorderLevel > 0.0 }
-            .mapNotNull { item ->
-                val bal = balanceByItem[item.id] ?: 0.0
-                if (bal <= item.reorderLevel) LowStockAlert(item, bal) else null
-            }
-            .sortedBy { it.totalBalance - it.item.reorderLevel }
-
-        val supplyQty = movementList
-            .filter { it.movementType == MovementType.IN }
-            .sumOf { it.quantity }
-
-        val dispatchQty = movementList
-            .filter { it.movementType == MovementType.OUT }
-            .sumOf { it.quantity }
-
-        val transferQty = movementList
-            .filter { it.movementType == MovementType.TRANSFER_OUT }
-            .sumOf { it.quantity }
-
-        DashboardStats(
-            activeItemsCount = activeItemsOnly.size,
-            activeWarehousesCount = activeWarehousesOnly.size,
-            totalStockQuantity = totalQty,
-            totalStockValue = totalValue,
-            valuedItemsCount = valuedCount,
-            lowStockAlerts = alerts,
-            totalSupplyQty = supplyQty,
-            totalDispatchQty = dispatchQty,
-            totalTransferQty = transferQty,
-            recentMovements = movementList.take(8)
+    val activeUser: StateFlow<UserEntity> =
+        combine(users, settings) { userList, s ->
+            userList.firstOrNull {
+                it.id == s.activeUserId && it.isActive
+            } ?: lockedUser
+        }.stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5000),
+            lockedUser
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DashboardStats())
 
-    private fun actor(): String = activeUser.value.fullName
+    val dashboardStats: StateFlow<DashboardStats> =
+        combine(
+            items,
+            warehouses,
+            balances,
+            movements
+        ) { itemList, warehouseList, balanceList, movementList ->
+
+            val activeItemsOnly = itemList.filter { it.isActive }
+            val activeWarehousesOnly = warehouseList.filter { it.isActive }
+
+            val balanceByItem = balanceList.groupBy { it.itemId }
+                .mapValues { (_, list) -> list.sumOf { it.balance } }
+
+            val totalQty = balanceList.sumOf { it.balance }
+
+            var totalValue = 0.0
+            var valuedCount = 0
+
+            for (item in itemList) {
+                val qty = balanceByItem[item.id] ?: 0.0
+                val cost = item.costPrice
+
+                if (cost != null && cost > 0.0 && qty > 0.0) {
+                    totalValue += qty * cost
+                    valuedCount++
+                }
+            }
+
+            val alerts = activeItemsOnly
+                .filter { it.reorderLevel > 0.0 }
+                .mapNotNull { item ->
+                    val bal = balanceByItem[item.id] ?: 0.0
+                    if (bal <= item.reorderLevel) {
+                        LowStockAlert(item, bal)
+                    } else {
+                        null
+                    }
+                }
+                .sortedBy { it.totalBalance - it.item.reorderLevel }
+
+            val supplyQty = movementList
+                .filter { it.movementType == MovementType.IN }
+                .sumOf { it.quantity }
+
+            val dispatchQty = movementList
+                .filter { it.movementType == MovementType.OUT }
+                .sumOf { it.quantity }
+
+            val transferQty = movementList
+                .filter { it.movementType == MovementType.TRANSFER_OUT }
+                .sumOf { it.quantity }
+
+            DashboardStats(
+                activeItemsCount = activeItemsOnly.size,
+                activeWarehousesCount = activeWarehousesOnly.size,
+                totalStockQuantity = totalQty,
+                totalStockValue = totalValue,
+                valuedItemsCount = valuedCount,
+                lowStockAlerts = alerts,
+                totalSupplyQty = supplyQty,
+                totalDispatchQty = dispatchQty,
+                totalTransferQty = transferQty,
+                recentMovements = movementList.take(8)
+            )
+        }.stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5000),
+            DashboardStats()
+        )
+
+    private fun actor(): String =
+        activeUser.value.fullName
 
     // --- Items ---
 
@@ -196,12 +259,19 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
         )
     }
 
-    suspend fun toggleItemActive(itemId: Long, active: Boolean) {
+    suspend fun toggleItemActive(
+        itemId: Long,
+        active: Boolean
+    ) {
         check(activeUser.value.canManageMasterData) {
             "ليس لديك صلاحية إدارة الأصناف"
         }
 
-        container.itemRepository.setItemActive(itemId, active, actor())
+        container.itemRepository.setItemActive(
+            itemId,
+            active,
+            actor()
+        )
     }
 
     // --- Warehouses ---
@@ -234,15 +304,25 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
             "ليس لديك صلاحية إدارة المخازن"
         }
 
-        container.warehouseRepository.setDefaultWarehouse(warehouseId, actor())
+        container.warehouseRepository.setDefaultWarehouse(
+            warehouseId,
+            actor()
+        )
     }
 
-    suspend fun toggleWarehouseActive(warehouseId: Long, active: Boolean) {
+    suspend fun toggleWarehouseActive(
+        warehouseId: Long,
+        active: Boolean
+    ) {
         check(activeUser.value.canManageMasterData) {
             "ليس لديك صلاحية إدارة المخازن"
         }
 
-        container.warehouseRepository.setWarehouseActive(warehouseId, active, actor())
+        container.warehouseRepository.setWarehouseActive(
+            warehouseId,
+            active,
+            actor()
+        )
     }
 
     suspend fun deleteWarehouse(warehouseId: Long) {
@@ -250,7 +330,10 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
             "ليس لديك صلاحية إدارة المخازن"
         }
 
-        container.warehouseRepository.deleteWarehouse(warehouseId, actor())
+        container.warehouseRepository.deleteWarehouse(
+            warehouseId,
+            actor()
+        )
     }
 
     // --- Documents & Operations ---
@@ -258,17 +341,27 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
     suspend fun generateDocumentNumber(type: String): String =
         container.documentRepository.generateDocumentNumber(type)
 
-    suspend fun getDocumentWithLines(documentId: Long): DocumentWithLines? =
+    suspend fun getDocumentWithLines(
+        documentId: Long
+    ): DocumentWithLines? =
         container.documentRepository.getDocumentWithLines(documentId)
 
     suspend fun getItemById(itemId: Long): ItemEntity? =
         container.itemRepository.getById(itemId)
 
-    suspend fun getWarehouseById(warehouseId: Long): WarehouseEntity? =
+    suspend fun getWarehouseById(
+        warehouseId: Long
+    ): WarehouseEntity? =
         container.warehouseRepository.getById(warehouseId)
 
-    suspend fun getBalance(itemId: Long, warehouseId: Long): Double =
-        container.stockMovementRepository.getBalance(itemId, warehouseId)
+    suspend fun getBalance(
+        itemId: Long,
+        warehouseId: Long
+    ): Double =
+        container.stockMovementRepository.getBalance(
+            itemId,
+            warehouseId
+        )
 
     suspend fun getStocktakingItemsForWarehouse(
         warehouseId: Long
@@ -283,7 +376,10 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
         return active
             .filter { it.id in itemIdsInWarehouse }
             .map { item ->
-                item to container.stockMovementRepository.getBalance(item.id, warehouseId)
+                item to container.stockMovementRepository.getBalance(
+                    item.id,
+                    warehouseId
+                )
             }
     }
 
@@ -302,14 +398,19 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
             .toSet()
 
         return active.filter { item ->
-            item.id in itemIdsInWarehouse || item.id !in allMovedItemIds
+            item.id in itemIdsInWarehouse ||
+                item.id !in allMovedItemIds
         }
     }
 
-    suspend fun getMovementsForDocument(documentId: Long): List<StockMovementEntity> =
+    suspend fun getMovementsForDocument(
+        documentId: Long
+    ): List<StockMovementEntity> =
         container.stockMovementRepository.getMovementsForDocument(documentId)
 
-    suspend fun getReturnableRemainingMap(referenceDocumentId: Long): Map<Long, Double> =
+    suspend fun getReturnableRemainingMap(
+        referenceDocumentId: Long
+    ): Map<Long, Double> =
         container.documentRepository.getReturnableRemainingMap(referenceDocumentId)
 
     fun observeApprovedDocumentsByType(type: String) =
@@ -328,21 +429,22 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
         notes: String = "",
         documentDate: Long = System.currentTimeMillis(),
         lines: List<DraftLineInput>
-    ): Long = container.documentRepository.saveDraft(
-        documentId = documentId,
-        documentNumber = documentNumber,
-        documentType = documentType,
-        warehouseId = warehouseId,
-        destinationWarehouseId = destinationWarehouseId,
-        referenceDocumentId = referenceDocumentId,
-        partyName = partyName,
-        department = department,
-        invoiceNumber = invoiceNumber,
-        notes = notes,
-        documentDate = documentDate,
-        lines = lines,
-        performedBy = actor()
-    )
+    ): Long =
+        container.documentRepository.saveDraft(
+            documentId = documentId,
+            documentNumber = documentNumber,
+            documentType = documentType,
+            warehouseId = warehouseId,
+            destinationWarehouseId = destinationWarehouseId,
+            referenceDocumentId = referenceDocumentId,
+            partyName = partyName,
+            department = department,
+            invoiceNumber = invoiceNumber,
+            notes = notes,
+            documentDate = documentDate,
+            lines = lines,
+            performedBy = actor()
+        )
 
     suspend fun saveAndApprove(
         documentId: Long = 0L,
@@ -378,7 +480,10 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
             lines = lines
         )
 
-        container.documentRepository.approveDocument(savedId, actor())
+        container.documentRepository.approveDocument(
+            savedId,
+            actor()
+        )
 
         return savedId
     }
@@ -388,7 +493,10 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
             "ليس لديك صلاحية اعتماد المستندات"
         }
 
-        container.documentRepository.approveDocument(documentId, actor())
+        container.documentRepository.approveDocument(
+            documentId,
+            actor()
+        )
     }
 
     suspend fun deleteDraft(documentId: Long) {
@@ -396,10 +504,16 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
             "ليس لديك صلاحية حذف المسودات"
         }
 
-        container.documentRepository.deleteDraft(documentId, actor())
+        container.documentRepository.deleteDraft(
+            documentId,
+            actor()
+        )
     }
 
-    suspend fun cancelApprovedDocument(documentId: Long, reason: String) {
+    suspend fun cancelApprovedDocument(
+        documentId: Long,
+        reason: String
+    ) {
         check(activeUser.value.canCancelDocuments) {
             "ليس لديك صلاحية إلغاء المستندات المعتمدة"
         }
@@ -434,12 +548,19 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
         )
     }
 
-    suspend fun saveCustomLogo(context: Context, uri: Uri) {
+    suspend fun saveCustomLogo(
+        context: Context,
+        uri: Uri
+    ) {
         check(activeUser.value.canManageBackupAndSettings) {
             "ليس لديك صلاحية تعديل الشعار"
         }
 
-        container.settingsRepository.saveCustomLogoFromUri(context, uri, actor())
+        container.settingsRepository.saveCustomLogoFromUri(
+            context,
+            uri,
+            actor()
+        )
     }
 
     suspend fun clearCustomLogo(context: Context) {
@@ -447,11 +568,51 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
             "ليس لديك صلاحية تعديل الشعار"
         }
 
-        container.settingsRepository.clearCustomLogo(context, actor())
+        container.settingsRepository.clearCustomLogo(
+            context,
+            actor()
+        )
     }
 
-    suspend fun switchActiveUser(userId: Long, pinInput: String) =
-        container.settingsRepository.switchActiveUser(userId, pinInput)
+    // إعداد PIN لأول مرة للمستخدم النشط الذي لا يملك PIN.
+    suspend fun initializeActiveUserPin(pin: String) {
+        val user = activeUser.value
+
+        check(user.id > 0L && user.isActive) {
+            "تعذر تحديد المستخدم الحالي"
+        }
+
+        check(user.pinCode.isBlank()) {
+            "تم إعداد PIN لهذا المستخدم مسبقاً"
+        }
+
+        check(pin.matches(Regex("\\d{4,12}"))) {
+            "يجب أن يتكون PIN من 4 إلى 12 رقماً"
+        }
+
+        container.settingsRepository.saveUser(
+            id = user.id,
+            username = user.username,
+            fullName = user.fullName,
+            role = user.role,
+            pinCode = pin,
+            canManageMasterData = user.canManageMasterData,
+            canApproveDocuments = user.canApproveDocuments,
+            canCancelDocuments = user.canCancelDocuments,
+            canExportReports = user.canExportReports,
+            canManageBackupAndSettings = user.canManageBackupAndSettings,
+            isActive = user.isActive,
+            performedBy = user.fullName
+        )
+    }
+
+    suspend fun switchActiveUser(
+        userId: Long,
+        pinInput: String
+    ) = container.settingsRepository.switchActiveUser(
+        userId,
+        pinInput
+    )
 
     suspend fun saveUser(
         id: Long = 0L,
@@ -469,7 +630,7 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
 
         check(
             activeUser.value.id > 0L &&
-            activeUser.value.role == UserRole.ADMIN
+                activeUser.value.role == UserRole.ADMIN
         ) {
             "إدارة المستخدمين متاحة لمدير النظام فقط"
         }
@@ -490,26 +651,44 @@ class BravoWarehouseViewModel(private val container: AppContainer) : ViewModel()
         )
     }
 
-    suspend fun exportBackup(context: Context, uri: Uri) {
+    suspend fun exportBackup(
+        context: Context,
+        uri: Uri
+    ) {
         check(activeUser.value.canManageBackupAndSettings) {
             "ليس لديك صلاحية تصدير النسخ الاحتياطية"
         }
 
-        BackupManager.exportBackup(context, uri, actor())
+        BackupManager.exportBackup(
+            context,
+            uri,
+            actor()
+        )
     }
 
-    suspend fun importBackup(context: Context, uri: Uri) {
+    suspend fun importBackup(
+        context: Context,
+        uri: Uri
+    ) {
         check(activeUser.value.canManageBackupAndSettings) {
             "ليس لديك صلاحية استعادة النسخ الاحتياطية"
         }
 
-        BackupManager.importBackup(context, uri, actor())
+        BackupManager.importBackup(
+            context,
+            uri,
+            actor()
+        )
     }
 
-    class Factory(private val container: AppContainer) : ViewModelProvider.Factory {
+    class Factory(
+        private val container: AppContainer
+    ) : ViewModelProvider.Factory {
 
         @Suppress("UNCHECKED_CAST")
-        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+        override fun <T : ViewModel> create(
+            modelClass: Class<T>
+        ): T {
             return BravoWarehouseViewModel(container) as T
         }
     }
