@@ -165,6 +165,10 @@ class MainActivity : FragmentActivity() {
                     biometricRequested = true
 
                     showBiometricPrompt {
+                        PinAttemptLimiter.reset(
+                            this@MainActivity,
+                            activeUser.id
+                        )
                         unlocked = true
                     }
                 }
@@ -200,11 +204,16 @@ class MainActivity : FragmentActivity() {
                                     biometricEnabled && biometricAvailable,
                                 onBiometric = {
                                     showBiometricPrompt {
+                                        PinAttemptLimiter.reset(
+                                            this@MainActivity,
+                                            activeUser.id
+                                        )
                                         unlocked = true
                                     }
                                 },
                                 onVerify = { enteredPin ->
                                     viewModel.switchActiveUser(
+                                        this@MainActivity,
                                         activeUser.id,
                                         enteredPin
                                     )
@@ -948,8 +957,6 @@ private fun PinLockScreen(
                         try {
                             onVerify(pin)
 
-                            PinAttemptLimiter.reset(context, userId)
-
                             attemptStatus =
                                 PinAttemptLimiter.getStatus(
                                     context,
@@ -957,11 +964,13 @@ private fun PinLockScreen(
                                 )
 
                             onUnlocked()
-                        } catch (_: Exception) {
+                        } catch (e: Exception) {
                             pin = ""
 
+                            // تسجيل المحاولة يتم داخل Repository.
+                            // نحدّث الحالة فقط لتجنب احتساب الخطأ مرتين.
                             attemptStatus =
-                                PinAttemptLimiter.recordFailure(
+                                PinAttemptLimiter.getStatus(
                                     context,
                                     userId
                                 )
@@ -969,7 +978,8 @@ private fun PinLockScreen(
                             error = if (attemptStatus.isLocked) {
                                 "تم تجاوز عدد المحاولات. انتظر دقيقة."
                             } else {
-                                "رمز PIN غير صحيح. تبقى ${attemptStatus.remainingAttempts} محاولات."
+                                e.message
+                                    ?: "رمز PIN غير صحيح."
                             }
                         } finally {
                             checking = false
