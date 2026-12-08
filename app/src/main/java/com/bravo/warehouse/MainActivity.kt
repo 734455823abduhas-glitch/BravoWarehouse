@@ -29,8 +29,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -54,6 +55,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.bravo.warehouse.data.model.DocumentType
+import com.bravo.warehouse.data.security.PinAttemptLimiter
 import com.bravo.warehouse.ui.components.BiometricLoginSettingsDialog
 import com.bravo.warehouse.ui.components.OnyxBottomNavigationBar
 import com.bravo.warehouse.ui.components.OnyxModulesBottomSheet
@@ -75,6 +77,7 @@ import com.bravo.warehouse.ui.screens.WarehousesScreen
 import com.bravo.warehouse.ui.theme.BravoWarehouseTheme
 import com.bravo.warehouse.ui.viewmodel.BravoWarehouseViewModel
 import com.bravo.warehouse.util.FingerprintLoginPreferences
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : FragmentActivity() {
@@ -177,12 +180,10 @@ class MainActivity : FragmentActivity() {
                 BravoWarehouseTheme {
 
                     when {
-                        // انتظر تحميل المستخدم الحقيقي.
                         activeUser.id <= 0L -> {
                             LoadingLoginScreen()
                         }
 
-                        // إعداد PIN لأول مرة.
                         activeUser.pinCode.isBlank() && !unlocked -> {
                             InitialPinSetupScreen(
                                 onSave = { pin ->
@@ -192,32 +193,28 @@ class MainActivity : FragmentActivity() {
                             )
                         }
 
-                        // شاشة التحقق من PIN.
                         !unlocked -> {
                             PinLockScreen(
+                                userId = activeUser.id,
                                 biometricAvailable =
                                     biometricEnabled && biometricAvailable,
-
                                 onBiometric = {
                                     showBiometricPrompt {
                                         unlocked = true
                                     }
                                 },
-
                                 onVerify = { enteredPin ->
                                     viewModel.switchActiveUser(
                                         activeUser.id,
                                         enteredPin
                                     )
                                 },
-
                                 onUnlocked = {
                                     unlocked = true
                                 }
                             )
                         }
 
-                        // التطبيق بعد اجتياز الحماية.
                         else -> {
                             val navController = rememberNavController()
 
@@ -691,6 +688,7 @@ private fun LoadingLoginScreen() {
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             CircularProgressIndicator()
+
             Text(
                 text = "جارٍ تحميل بيانات المستخدم...",
                 modifier = Modifier.padding(top = 16.dp)
@@ -829,12 +827,15 @@ private fun InitialPinSetupScreen(
 
 @Composable
 private fun PinLockScreen(
+    userId: Long,
     biometricAvailable: Boolean,
     onBiometric: () -> Unit,
     onVerify: suspend (String) -> Unit,
     onUnlocked: () -> Unit
 ) {
-    var pin by rememberSaveable {
+    val context = LocalContext.current
+
+    var pin by rememberSaveable(userId) {
         mutableStateOf("")
     }
 
@@ -846,7 +847,27 @@ private fun PinLockScreen(
         mutableStateOf(false)
     }
 
+    var attemptStatus by remember(userId) {
+        mutableStateOf(
+            PinAttemptLimiter.getStatus(context, userId)
+        )
+    }
+
     val scope = rememberCoroutineScope()
+
+    LaunchedEffect(userId) {
+        while (true) {
+            attemptStatus =
+                PinAttemptLimiter.getStatus(context, userId)
+
+            delay(1000)
+        }
+    }
+
+    val locked = attemptStatus.isLocked
+
+    val remainingSeconds =
+        (attemptStatus.remainingLockMillis + 999L) / 1000L
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -873,7 +894,11 @@ private fun PinLockScreen(
             OutlinedTextField(
                 value = pin,
                 onValueChange = {
-                    if (it.length <= 12 && it.all(Char::isDigit)) {
+                    if (
+                        !locked &&
+                        it.length <= 12 &&
+                        it.all(Char::isDigit)
+                    ) {
                         pin = it
                         error = null
                     }
@@ -882,6 +907,7 @@ private fun PinLockScreen(
                     Text("رمز PIN")
                 },
                 singleLine = true,
+                enabled = !locked && !checking,
                 isError = error != null,
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(
@@ -890,16 +916,30 @@ private fun PinLockScreen(
                 modifier = Modifier.padding(top = 16.dp)
             )
 
-            if (error != null) {
+            if (locked) {
                 Text(
-                    text = error!!,
+                    text = "تم إيقاف المحاولات مؤقتاً. حاول بعد $remainingSeconds ثانية.",
                     color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(top = 12.dp)
+                )
+            } else {
+                if (error != null) {
+                    Text(
+                        text = error!!,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(top = 8.dp)
+                    )
+                }
+
+                Text(
+                    text = "المحاولات المتبقية: ${attemptStatus.remainingAttempts}",
+                    style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(top = 8.dp)
                 )
             }
 
             Button(
-                enabled = !checking && pin.isNotBlank(),
+                enabled = !locked && !checking && pin.isNotBlank(),
                 onClick = {
                     checking = true
                     error = null
@@ -907,10 +947,30 @@ private fun PinLockScreen(
                     scope.launch {
                         try {
                             onVerify(pin)
+
+                            PinAttemptLimiter.reset(context, userId)
+
+                            attemptStatus =
+                                PinAttemptLimiter.getStatus(
+                                    context,
+                                    userId
+                                )
+
                             onUnlocked()
                         } catch (_: Exception) {
-                            error = "رمز PIN غير صحيح"
                             pin = ""
+
+                            attemptStatus =
+                                PinAttemptLimiter.recordFailure(
+                                    context,
+                                    userId
+                                )
+
+                            error = if (attemptStatus.isLocked) {
+                                "تم تجاوز عدد المحاولات. انتظر دقيقة."
+                            } else {
+                                "رمز PIN غير صحيح. تبقى ${attemptStatus.remainingAttempts} محاولات."
+                            }
                         } finally {
                             checking = false
                         }
@@ -923,7 +983,7 @@ private fun PinLockScreen(
                 )
             }
 
-            if (biometricAvailable) {
+            if (biometricAvailable && !locked) {
                 TextButton(
                     onClick = onBiometric,
                     modifier = Modifier.padding(top = 8.dp)
