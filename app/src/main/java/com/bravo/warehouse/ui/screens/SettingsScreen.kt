@@ -128,7 +128,6 @@ fun SettingsScreen(
                     item { FeedbackBanner(feedback, feedbackError) { feedback = "" } }
                 }
 
-                // App Theme Mode Switch (Light / Dark Mode)
                 item {
                     OnyxSectionCard(
                         title = "مظهر التطبيق",
@@ -191,7 +190,6 @@ fun SettingsScreen(
                     }
                 }
 
-                // Factory Identity & Logo
                 item {
                     OnyxSectionCard(
                         title = "هوية المصنع والتقارير",
@@ -204,16 +202,25 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             FactoryLogoImage(logoPath = settings.logoPath, size = 64.dp)
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
                                 OutlinedButton(
                                     enabled = activeUser.canManageBackupAndSettings,
                                     onClick = {
-                                        logoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                        logoPicker.launch(
+                                            PickVisualMediaRequest(
+                                                ActivityResultContracts.PickVisualMedia.ImageOnly
+                                            )
+                                        )
                                     },
                                     modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
                                     shape = RoundedCornerShape(10.dp),
                                     border = BorderStroke(1.dp, colors.border),
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.navyText)
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        contentColor = colors.navyText
+                                    )
                                 ) {
                                     Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
@@ -250,6 +257,7 @@ fun SettingsScreen(
                             shape = RoundedCornerShape(12.dp),
                             colors = bravoTextFieldColors()
                         )
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -275,6 +283,7 @@ fun SettingsScreen(
                                 )
                             }
                         }
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -301,6 +310,7 @@ fun SettingsScreen(
                                 colors = bravoTextFieldColors()
                             )
                         }
+
                         if (activeUser.canManageBackupAndSettings) {
                             Button(
                                 onClick = {
@@ -326,7 +336,10 @@ fun SettingsScreen(
                                     .heightIn(min = 48.dp)
                                     .testTag("settings_save_btn"),
                                 shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = colors.primaryButton, contentColor = Color.White)
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = colors.primaryButton,
+                                    contentColor = Color.White
+                                )
                             ) {
                                 Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
@@ -336,7 +349,6 @@ fun SettingsScreen(
                     }
                 }
 
-                // Shortcuts: Default Warehouse, Backup, Audit Log
                 item {
                     OnyxSectionCard(
                         title = "الإدارة السريعة",
@@ -385,7 +397,6 @@ fun SettingsScreen(
                     }
                 }
 
-                // Users & Permissions
                 item {
                     OnyxSectionCard(
                         title = "المستخدمون والصلاحيات",
@@ -437,22 +448,15 @@ fun SettingsScreen(
                                             color = if (u.isActive) colors.muted else colors.red
                                         )
                                     }
+
                                     if (isCurrent) {
                                         StatusBadge("النشط", colors.greenContainer, colors.green)
                                     } else if (u.isActive) {
                                         TextButton(
                                             onClick = {
                                                 if (u.pinCode.isBlank()) {
-                                                    scope.launch {
-                                                        try {
-                                                            viewModel.switchActiveUser(u.id, "")
-                                                            feedback = "تم التبديل إلى حساب ${u.fullName}"
-                                                            feedbackError = false
-                                                        } catch (e: Exception) {
-                                                            feedback = e.message ?: "تعذر التبديل"
-                                                            feedbackError = true
-                                                        }
-                                                    }
+                                                    feedback = "هذا الحساب لا يحتوي على رمز PIN. يجب تعيين رمز له أولاً."
+                                                    feedbackError = true
                                                 } else {
                                                     switchCandidate = u
                                                 }
@@ -461,6 +465,7 @@ fun SettingsScreen(
                                             Text("تفعيل", color = colors.navyText, fontWeight = FontWeight.SemiBold)
                                         }
                                     }
+
                                     if (activeUser.role == UserRole.ADMIN) {
                                         IconButton(
                                             onClick = {
@@ -469,7 +474,11 @@ fun SettingsScreen(
                                             },
                                             modifier = Modifier.minimumInteractiveComponentSize()
                                         ) {
-                                            Icon(Icons.Default.Edit, contentDescription = "تعديل المستخدم", tint = colors.navyAccent)
+                                            Icon(
+                                                Icons.Default.Edit,
+                                                contentDescription = "تعديل المستخدم",
+                                                tint = colors.navyAccent
+                                            )
                                         }
                                     }
                                 }
@@ -482,12 +491,19 @@ fun SettingsScreen(
     }
 
     switchCandidate?.let { candidate ->
-        var pinInput by remember { mutableStateOf("") }
-        var pinErr by remember { mutableStateOf("") }
+        var pinInput by remember(candidate.id) { mutableStateOf("") }
+        var pinErr by remember(candidate.id) { mutableStateOf("") }
+
         AlertDialog(
             onDismissRequest = { switchCandidate = null },
             containerColor = colors.surface,
-            title = { Text("تفعيل حساب ${candidate.fullName}", color = colors.navyText, fontWeight = FontWeight.Bold) },
+            title = {
+                Text(
+                    "تفعيل حساب ${candidate.fullName}",
+                    color = colors.navyText,
+                    fontWeight = FontWeight.Bold
+                )
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
@@ -501,7 +517,9 @@ fun SettingsScreen(
                         shape = RoundedCornerShape(12.dp),
                         colors = bravoTextFieldColors()
                     )
-                    if (pinErr.isNotBlank()) Text(pinErr, color = colors.red, style = MaterialTheme.typography.bodySmall)
+                    if (pinErr.isNotBlank()) {
+                        Text(pinErr, color = colors.red, style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             },
             confirmButton = {
@@ -509,7 +527,11 @@ fun SettingsScreen(
                     onClick = {
                         scope.launch {
                             try {
-                                viewModel.switchActiveUser(candidate.id, pinInput)
+                                viewModel.switchActiveUser(
+                                    context,
+                                    candidate.id,
+                                    pinInput
+                                )
                                 switchCandidate = null
                                 feedback = "تم التبديل إلى حساب ${candidate.fullName}"
                                 feedbackError = false
@@ -519,11 +541,18 @@ fun SettingsScreen(
                         }
                     },
                     shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = colors.primaryButton, contentColor = Color.White)
-                ) { Text("دخول") }
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.primaryButton,
+                        contentColor = Color.White
+                    )
+                ) {
+                    Text("دخول")
+                }
             },
             dismissButton = {
-                TextButton(onClick = { switchCandidate = null }) { Text("إلغاء", color = colors.navyText) }
+                TextButton(onClick = { switchCandidate = null }) {
+                    Text("إلغاء", color = colors.navyText)
+                }
             }
         )
     }
@@ -582,7 +611,10 @@ private fun UserFormDialog(
     var username by remember(initial) { mutableStateOf(initial?.username ?: "") }
     var fullName by remember(initial) { mutableStateOf(initial?.fullName ?: "") }
     var role by remember(initial) { mutableStateOf(initial?.role ?: UserRole.OPERATOR) }
-    var pinCode by remember(initial) { mutableStateOf(initial?.pinCode ?: "") }
+
+    // لا نعرض قيمة PIN المخزنة. الفراغ يعني الاحتفاظ بالرمز الحالي.
+    var pinCode by remember(initial) { mutableStateOf("") }
+
     var canMaster by remember(initial) { mutableStateOf(initial?.canManageMasterData ?: true) }
     var canApprove by remember(initial) { mutableStateOf(initial?.canApproveDocuments ?: true) }
     var canCancel by remember(initial) { mutableStateOf(initial?.canCancelDocuments ?: false) }
@@ -594,7 +626,13 @@ private fun UserFormDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = colors.surface,
-        title = { Text(if (initial == null) "إضافة مستخدم" else "تعديل صلاحيات المستخدم", color = colors.navyText, fontWeight = FontWeight.Bold) },
+        title = {
+            Text(
+                if (initial == null) "إضافة مستخدم" else "تعديل صلاحيات المستخدم",
+                color = colors.navyText,
+                fontWeight = FontWeight.Bold
+            )
+        },
         text = {
             Column(
                 modifier = Modifier
@@ -612,6 +650,7 @@ private fun UserFormDialog(
                     shape = RoundedCornerShape(12.dp),
                     colors = bravoTextFieldColors()
                 )
+
                 OutlinedTextField(
                     value = fullName,
                     onValueChange = { fullName = it; errText = "" },
@@ -621,6 +660,7 @@ private fun UserFormDialog(
                     shape = RoundedCornerShape(12.dp),
                     colors = bravoTextFieldColors()
                 )
+
                 BravoDropdownSelector(
                     label = "الدور الوظيفي",
                     selectedText = UserRole.label(role),
@@ -630,67 +670,129 @@ private fun UserFormDialog(
                         role = selected
                         when (selected) {
                             UserRole.ADMIN -> {
-                                canMaster = true; canApprove = true; canCancel = true; canExport = true; canBackup = true
+                                canMaster = true
+                                canApprove = true
+                                canCancel = true
+                                canExport = true
+                                canBackup = true
                             }
                             UserRole.MANAGER -> {
-                                canMaster = true; canApprove = true; canCancel = true; canExport = true; canBackup = false
+                                canMaster = true
+                                canApprove = true
+                                canCancel = true
+                                canExport = true
+                                canBackup = false
                             }
                             UserRole.OPERATOR -> {
-                                canMaster = true; canApprove = true; canCancel = false; canExport = true; canBackup = false
+                                canMaster = true
+                                canApprove = true
+                                canCancel = false
+                                canExport = true
+                                canBackup = false
                             }
                             UserRole.VIEWER -> {
-                                canMaster = false; canApprove = false; canCancel = false; canExport = true; canBackup = false
+                                canMaster = false
+                                canApprove = false
+                                canCancel = false
+                                canExport = true
+                                canBackup = false
                             }
                         }
                     }
                 )
+
                 OutlinedTextField(
                     value = pinCode,
-                    onValueChange = { pinCode = it },
-                    label = { Text("رمز PIN (اختياري)") },
+                    onValueChange = {
+                        if (it.all(Char::isDigit) && it.length <= 12) {
+                            pinCode = it
+                            errText = ""
+                        }
+                    },
+                    label = { Text("رمز PIN") },
+                    placeholder = {
+                        Text(
+                            if (initial == null) "أدخل 4 إلى 12 رقماً" 
+                            else "اتركه فارغاً للإبقاء على الرمز الحالي"
+                        )
+                    },
                     singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
                     colors = bravoTextFieldColors()
                 )
+
                 PermissionRow("إدارة الأصناف والمخازن", canMaster) { canMaster = it }
                 PermissionRow("اعتماد المستندات", canApprove) { canApprove = it }
                 PermissionRow("إلغاء وعكس المستندات", canCancel) { canCancel = it }
                 PermissionRow("تصدير وطباعة التقارير", canExport) { canExport = it }
                 PermissionRow("الإعدادات والنسخ الاحتياطي", canBackup) { canBackup = it }
+
                 if (initial?.id != 1L) {
                     PermissionRow("الحساب نشط", isActive) { isActive = it }
                 }
-                if (errText.isNotBlank()) Text(errText, color = colors.red, style = MaterialTheme.typography.bodySmall)
+
+                if (errText.isNotBlank()) {
+                    Text(errText, color = colors.red, style = MaterialTheme.typography.bodySmall)
+                }
             }
         },
         confirmButton = {
             Button(
                 onClick = {
-                    onSave(username, fullName, role, pinCode, canMaster, canApprove, canCancel, canExport, canBackup, isActive) {
+                    onSave(
+                        username,
+                        fullName,
+                        role,
+                        pinCode,
+                        canMaster,
+                        canApprove,
+                        canCancel,
+                        canExport,
+                        canBackup,
+                        isActive
+                    ) {
                         errText = it
                     }
                 },
                 shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = colors.primaryButton, contentColor = Color.White)
-            ) { Text("حفظ") }
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.primaryButton,
+                    contentColor = Color.White
+                )
+            ) {
+                Text("حفظ")
+            }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("إلغاء", color = colors.navyText) }
+            TextButton(onClick = onDismiss) {
+                Text("إلغاء", color = colors.navyText)
+            }
         }
     )
 }
 
 @Composable
-private fun PermissionRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+private fun PermissionRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
     val colors = BravoTheme.colors
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(label, style = MaterialTheme.typography.bodySmall, color = colors.onSurface, modifier = Modifier.weight(1f))
+        Text(
+            label,
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurface,
+            modifier = Modifier.weight(1f)
+        )
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
