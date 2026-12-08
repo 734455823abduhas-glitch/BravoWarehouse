@@ -27,9 +27,11 @@ class SettingsAndSecurityRepository(private val database: AppDatabase) {
     fun observeSettings(): Flow<FactorySettingsEntity> =
         settingsDao.observeSettings().map { it ?: FactorySettingsEntity() }
 
-    fun observeAllUsers(): Flow<List<UserEntity>> = userDao.observeAllUsers()
+    fun observeAllUsers(): Flow<List<UserEntity>> =
+        userDao.observeAllUsers()
 
-    fun observeActiveUsers(): Flow<List<UserEntity>> = userDao.observeActiveUsers()
+    fun observeActiveUsers(): Flow<List<UserEntity>> =
+        userDao.observeActiveUsers()
 
     fun observeRecentAuditLogs(limit: Int = 200): Flow<List<AuditLogEntity>> =
         auditLogDao.observeRecentLogs(limit)
@@ -46,17 +48,26 @@ class SettingsAndSecurityRepository(private val database: AppDatabase) {
         performedBy: String
     ) {
         val cleanName = factoryName.trim()
-        require(cleanName.isNotBlank()) { "يرجى إدخال اسم المصنع" }
+
+        require(cleanName.isNotBlank()) {
+            "يرجى إدخال اسم المصنع"
+        }
+
         require(dateFormat in listOf("dd/MM/yyyy", "yyyy-MM-dd", "dd-MM-yyyy")) {
             "تنسيق تاريخ غير صالح"
         }
-        require(timeFormat in listOf("12", "24")) { "تنسيق وقت غير صالح" }
+
+        require(timeFormat in listOf("12", "24")) {
+            "تنسيق وقت غير صالح"
+        }
+
         require(stagnantDaysThreshold in 1..3650) {
             "عدد أيام الركود يجب أن يكون بين 1 و3650"
         }
 
         database.withTransaction {
-            val current = settingsDao.getSettings() ?: FactorySettingsEntity()
+            val current = settingsDao.getSettings()
+                ?: FactorySettingsEntity()
 
             settingsDao.upsert(
                 current.copy(
@@ -106,7 +117,8 @@ class SettingsAndSecurityRepository(private val database: AppDatabase) {
             }
 
             database.withTransaction {
-                val current = settingsDao.getSettings() ?: FactorySettingsEntity()
+                val current = settingsDao.getSettings()
+                    ?: FactorySettingsEntity()
 
                 settingsDao.upsert(
                     current.copy(logoPath = targetFile.absolutePath)
@@ -124,6 +136,7 @@ class SettingsAndSecurityRepository(private val database: AppDatabase) {
             }
 
             targetFile.absolutePath
+
         } catch (e: Exception) {
             tempFile.delete()
             throw e
@@ -141,9 +154,12 @@ class SettingsAndSecurityRepository(private val database: AppDatabase) {
         )
 
         database.withTransaction {
-            val current = settingsDao.getSettings() ?: FactorySettingsEntity()
+            val current = settingsDao.getSettings()
+                ?: FactorySettingsEntity()
 
-            settingsDao.upsert(current.copy(logoPath = ""))
+            settingsDao.upsert(
+                current.copy(logoPath = "")
+            )
 
             auditLogDao.insert(
                 AuditLogEntity(
@@ -169,7 +185,9 @@ class SettingsAndSecurityRepository(private val database: AppDatabase) {
         val user = userDao.getById(userId)
             ?: throw IllegalStateException("المستخدم غير موجود")
 
-        check(user.isActive) { "هذا الحساب معطل" }
+        check(user.isActive) {
+            "هذا الحساب معطل"
+        }
 
         val storedPin = user.pinCode
         val enteredPin = pinInput.trim()
@@ -185,7 +203,8 @@ class SettingsAndSecurityRepository(private val database: AppDatabase) {
         }
 
         if (!PinCodeSecurity.verify(enteredPin, storedPin)) {
-            val failedStatus = PinAttemptLimiter.recordFailure(context, userId)
+            val failedStatus =
+                PinAttemptLimiter.recordFailure(context, userId)
 
             if (failedStatus.isLocked) {
                 throw IllegalStateException(
@@ -202,7 +221,9 @@ class SettingsAndSecurityRepository(private val database: AppDatabase) {
             val latestUser = userDao.getById(userId)
                 ?: throw IllegalStateException("المستخدم غير موجود")
 
-            check(latestUser.isActive) { "هذا الحساب معطل" }
+            check(latestUser.isActive) {
+                "هذا الحساب معطل"
+            }
 
             check(latestUser.pinCode == storedPin) {
                 "تم تغيير بيانات الحساب. حاول مرة أخرى"
@@ -216,7 +237,8 @@ class SettingsAndSecurityRepository(private val database: AppDatabase) {
                 )
             }
 
-            val current = settingsDao.getSettings() ?: FactorySettingsEntity()
+            val current = settingsDao.getSettings()
+                ?: FactorySettingsEntity()
 
             settingsDao.upsert(
                 current.copy(activeUserId = latestUser.id)
@@ -256,13 +278,35 @@ class SettingsAndSecurityRepository(private val database: AppDatabase) {
         val cleanFull = fullName.trim()
         val cleanPin = pinCode.trim()
 
-        require(cleanUser.isNotBlank()) { "اسم المستخدم مطلوب" }
-        require(cleanFull.isNotBlank()) { "الاسم الكامل مطلوب" }
-        require(role in UserRole.ALL) { "الدور الوظيفي غير صالح" }
+        require(cleanUser.isNotBlank()) {
+            "اسم المستخدم مطلوب"
+        }
+
+        require(cleanFull.isNotBlank()) {
+            "الاسم الكامل مطلوب"
+        }
+
+        require(role in UserRole.ALL) {
+            "الدور الوظيفي غير صالح"
+        }
 
         return database.withTransaction {
 
+            // التحقق من هوية المدير النشط داخل قاعدة البيانات
+            val settings = settingsDao.getSettings()
+                ?: throw IllegalStateException("إعدادات النظام غير موجودة")
+
+            val activeUserId = settings.activeUserId
+
+            val actor = userDao.getById(activeUserId)
+                ?: throw SecurityException("المستخدم النشط غير موجود")
+
+            check(actor.isActive && actor.role == UserRole.ADMIN) {
+                "ليس لديك صلاحية إدارة المستخدمين"
+            }
+
             val dup = userDao.countByUsernameExcluding(cleanUser, id)
+
             require(dup == 0) {
                 "اسم المستخدم «$cleanUser» مستخدم بالفعل"
             }
@@ -296,7 +340,7 @@ class SettingsAndSecurityRepository(private val database: AppDatabase) {
                         action = AuditAction.MANAGE_USER,
                         entityType = "USER",
                         entityId = newId,
-                        performedBy = performedBy,
+                        performedBy = actor.fullName,
                         details = "إضافة مستخدم: $cleanFull (${UserRole.label(role)})",
                         timestamp = now
                     )
@@ -322,14 +366,19 @@ class SettingsAndSecurityRepository(private val database: AppDatabase) {
                 }
 
                 val updatedPin = if (cleanPin.isBlank()) {
+
                     require(existing.pinCode.isNotBlank()) {
                         "هذا الحساب لا يحتوي على PIN. يرجى تعيين رمز مرور جديد"
                     }
+
                     existing.pinCode
+
                 } else {
+
                     require(cleanPin.matches(Regex("\\d{4,12}"))) {
                         "يجب أن يتكون PIN من 4 إلى 12 رقماً"
                     }
+
                     PinCodeSecurity.hash(cleanPin)
                 }
 
@@ -353,7 +402,7 @@ class SettingsAndSecurityRepository(private val database: AppDatabase) {
                         action = AuditAction.MANAGE_USER,
                         entityType = "USER",
                         entityId = id,
-                        performedBy = performedBy,
+                        performedBy = actor.fullName,
                         details = "تحديث صلاحيات المستخدم: $cleanFull",
                         timestamp = now
                     )
