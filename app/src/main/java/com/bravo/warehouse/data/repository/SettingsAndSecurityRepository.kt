@@ -10,6 +10,7 @@ import com.bravo.warehouse.data.entity.UserEntity
 import com.bravo.warehouse.data.model.AuditAction
 import com.bravo.warehouse.data.model.UserRole
 import com.bravo.warehouse.data.security.PinCodeSecurity
+import com.bravo.warehouse.data.security.PinAttemptLimiter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -160,30 +161,56 @@ class SettingsAndSecurityRepository(private val database: AppDatabase) {
         }
     }
 
-    suspend fun switchActiveUser(userId: Long, pinInput: String) {
+    suspend fun switchActiveUser(
+        context: Context,
+        userId: Long,
+        pinInput: String
+    ) {
+        val user = userDao.getById(userId)
+            ?: throw IllegalStateException("المستخدم غير موجود")
+
+        check(user.isActive) { "هذا الحساب معطل" }
+
+        val storedPin = user.pinCode
+        val enteredPin = pinInput.trim()
+
+        require(storedPin.isNotBlank()) {
+            "هذا الحساب لا يحتوي على PIN. يجب تعيين رمز مرور أولاً"
+        }
+
+        val status = PinAttemptLimiter.getStatus(context, userId)
+
+        check(!status.isLocked) {
+            "تم إيقاف المحاولات مؤقتاً. حاول بعد ${((status.remainingLockMillis + 999) / 1000)} ثانية"
+        }
+
+        if (!PinCodeSecurity.verify(enteredPin, storedPin)) {
+            val failedStatus = PinAttemptLimiter.recordFailure(context, userId)
+
+            if (failedStatus.isLocked) {
+                throw IllegalStateException(
+                    "تم إيقاف المحاولات لمدة 60 ثانية بسبب تكرار PIN الخاطئ"
+                )
+            }
+
+            throw IllegalArgumentException(
+                "رمز PIN غير صحيح. المحاولات المتبقية: ${failedStatus.remainingAttempts}"
+            )
+        }
+
         database.withTransaction {
-            val user = userDao.getById(userId)
+            val latestUser = userDao.getById(userId)
                 ?: throw IllegalStateException("المستخدم غير موجود")
 
-            check(user.isActive) { "هذا الحساب معطل" }
+            check(latestUser.isActive) { "هذا الحساب معطل" }
 
-            val storedPin = user.pinCode
-            val enteredPin = pinInput.trim()
-
-            require(storedPin.isNotBlank()) {
-                "هذا الحساب لا يحتوي على PIN. يرجى تعيين رمز مرور أولاً"
+            check(latestUser.pinCode == storedPin) {
+                "تم تغيير بيانات الحساب. حاول مرة أخرى"
             }
 
-            require(
-                PinCodeSecurity.verify(enteredPin, storedPin)
-            ) {
-                "رمز المرور (PIN) غير صحيح"
-            }
-
-            // ترقية PIN القديم تلقائياً بعد نجاح التحقق.
             if (PinCodeSecurity.needsUpgrade(storedPin)) {
                 userDao.update(
-                    user.copy(
+                    latestUser.copy(
                         pinCode = PinCodeSecurity.hash(enteredPin)
                     )
                 )
@@ -192,20 +219,22 @@ class SettingsAndSecurityRepository(private val database: AppDatabase) {
             val current = settingsDao.getSettings() ?: FactorySettingsEntity()
 
             settingsDao.upsert(
-                current.copy(activeUserId = user.id)
+                current.copy(activeUserId = latestUser.id)
             )
 
             auditLogDao.insert(
                 AuditLogEntity(
                     action = AuditAction.MANAGE_USER,
                     entityType = "USER",
-                    entityId = user.id,
-                    performedBy = user.fullName,
-                    details = "تبديل المستخدم النشط إلى: ${user.fullName} (${UserRole.label(user.role)})",
+                    entityId = latestUser.id,
+                    performedBy = latestUser.fullName,
+                    details = "تبديل المستخدم النشط إلى: ${latestUser.fullName} (${UserRole.label(latestUser.role)})",
                     timestamp = System.currentTimeMillis()
                 )
             )
         }
+
+        PinAttemptLimiter.reset(context, userId)
     }
 
     suspend fun saveUser(
