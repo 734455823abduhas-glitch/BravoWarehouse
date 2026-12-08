@@ -132,7 +132,6 @@ class BravoWarehouseViewModel(
                 emptyList()
             )
 
-    // لا تمنح أي صلاحيات قبل تحميل المستخدم الحقيقي والتحقق من هويته.
     private val lockedUser = UserEntity(
         id = -1L,
         username = "",
@@ -606,10 +605,13 @@ class BravoWarehouseViewModel(
         )
     }
 
+    // تبديل المستخدم مع تطبيق حماية PIN وتحديد المحاولات.
     suspend fun switchActiveUser(
+        context: Context,
         userId: Long,
         pinInput: String
     ) = container.settingsRepository.switchActiveUser(
+        context.applicationContext,
         userId,
         pinInput
     )
