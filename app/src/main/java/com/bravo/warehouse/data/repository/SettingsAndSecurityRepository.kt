@@ -9,6 +9,7 @@ import com.bravo.warehouse.data.entity.FactorySettingsEntity
 import com.bravo.warehouse.data.entity.UserEntity
 import com.bravo.warehouse.data.model.AuditAction
 import com.bravo.warehouse.data.model.UserRole
+import com.bravo.warehouse.data.security.PinCodeSecurity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -45,12 +46,17 @@ class SettingsAndSecurityRepository(private val database: AppDatabase) {
     ) {
         val cleanName = factoryName.trim()
         require(cleanName.isNotBlank()) { "يرجى إدخال اسم المصنع" }
-        require(dateFormat in listOf("dd/MM/yyyy", "yyyy-MM-dd", "dd-MM-yyyy")) { "تنسيق تاريخ غير صالح" }
+        require(dateFormat in listOf("dd/MM/yyyy", "yyyy-MM-dd", "dd-MM-yyyy")) {
+            "تنسيق تاريخ غير صالح"
+        }
         require(timeFormat in listOf("12", "24")) { "تنسيق وقت غير صالح" }
-        require(stagnantDaysThreshold in 1..3650) { "عدد أيام الركود يجب أن يكون بين 1 و3650" }
+        require(stagnantDaysThreshold in 1..3650) {
+            "عدد أيام الركود يجب أن يكون بين 1 و3650"
+        }
 
         database.withTransaction {
             val current = settingsDao.getSettings() ?: FactorySettingsEntity()
+
             settingsDao.upsert(
                 current.copy(
                     factoryName = cleanName,
@@ -60,6 +66,7 @@ class SettingsAndSecurityRepository(private val database: AppDatabase) {
                     stagnantDaysThreshold = stagnantDaysThreshold
                 )
             )
+
             auditLogDao.insert(
                 AuditLogEntity(
                     action = AuditAction.UPDATE_SETTINGS,
@@ -77,36 +84,66 @@ class SettingsAndSecurityRepository(private val database: AppDatabase) {
         sourceUri: Uri,
         performedBy: String
     ): String = withContext(Dispatchers.IO) {
-        val logoDir = File(context.filesDir, "branding").apply { if (!exists()) mkdirs() }
-        val targetFile = File(logoDir, "factory_logo.png")
-        context.contentResolver.openInputStream(sourceUri)?.use { input ->
-            FileOutputStream(targetFile).use { output ->
-                input.copyTo(output)
-            }
-        } ?: throw IllegalStateException("تعذر قراءة الصورة المختارة")
 
-        database.withTransaction {
-            val current = settingsDao.getSettings() ?: FactorySettingsEntity()
-            settingsDao.upsert(current.copy(logoPath = targetFile.absolutePath))
-            auditLogDao.insert(
-                AuditLogEntity(
-                    action = AuditAction.UPDATE_SETTINGS,
-                    entityType = "SETTINGS",
-                    performedBy = performedBy,
-                    details = "تحديث شعار المصنع",
-                    timestamp = System.currentTimeMillis()
+        val logoDir = File(context.filesDir, "branding")
+            .apply { if (!exists()) mkdirs() }
+
+        val targetFile = File(logoDir, "factory_logo.png")
+        val tempFile = File(logoDir, "factory_logo.tmp")
+
+        try {
+            context.contentResolver.openInputStream(sourceUri)?.use { input ->
+                FileOutputStream(tempFile).use { output ->
+                    input.copyTo(output)
+                    output.flush()
+                }
+            } ?: throw IllegalStateException("تعذر قراءة الصورة المختارة")
+
+            if (!tempFile.renameTo(targetFile)) {
+                tempFile.copyTo(targetFile, overwrite = true)
+                tempFile.delete()
+            }
+
+            database.withTransaction {
+                val current = settingsDao.getSettings() ?: FactorySettingsEntity()
+
+                settingsDao.upsert(
+                    current.copy(logoPath = targetFile.absolutePath)
                 )
-            )
+
+                auditLogDao.insert(
+                    AuditLogEntity(
+                        action = AuditAction.UPDATE_SETTINGS,
+                        entityType = "SETTINGS",
+                        performedBy = performedBy,
+                        details = "تحديث شعار المصنع",
+                        timestamp = System.currentTimeMillis()
+                    )
+                )
+            }
+
+            targetFile.absolutePath
+        } catch (e: Exception) {
+            tempFile.delete()
+            throw e
         }
-        targetFile.absolutePath
     }
 
-    suspend fun clearCustomLogo(context: Context, performedBy: String) = withContext(Dispatchers.IO) {
-        val logoFile = File(File(context.filesDir, "branding"), "factory_logo.png")
-        if (logoFile.exists()) logoFile.delete()
+    suspend fun clearCustomLogo(
+        context: Context,
+        performedBy: String
+    ) = withContext(Dispatchers.IO) {
+
+        val logoFile = File(
+            File(context.filesDir, "branding"),
+            "factory_logo.png"
+        )
+
         database.withTransaction {
             val current = settingsDao.getSettings() ?: FactorySettingsEntity()
+
             settingsDao.upsert(current.copy(logoPath = ""))
+
             auditLogDao.insert(
                 AuditLogEntity(
                     action = AuditAction.UPDATE_SETTINGS,
@@ -117,17 +154,47 @@ class SettingsAndSecurityRepository(private val database: AppDatabase) {
                 )
             )
         }
+
+        if (logoFile.exists()) {
+            logoFile.delete()
+        }
     }
 
     suspend fun switchActiveUser(userId: Long, pinInput: String) {
         database.withTransaction {
-            val user = userDao.getById(userId) ?: throw IllegalStateException("المستخدم غير موجود")
+            val user = userDao.getById(userId)
+                ?: throw IllegalStateException("المستخدم غير موجود")
+
             check(user.isActive) { "هذا الحساب معطل" }
-            if (user.pinCode.isNotBlank()) {
-                require(user.pinCode == pinInput.trim()) { "رمز المرور (PIN) غير صحيح" }
+
+            val storedPin = user.pinCode
+            val enteredPin = pinInput.trim()
+
+            require(storedPin.isNotBlank()) {
+                "هذا الحساب لا يحتوي على PIN. يرجى تعيين رمز مرور أولاً"
             }
+
+            require(
+                PinCodeSecurity.verify(enteredPin, storedPin)
+            ) {
+                "رمز المرور (PIN) غير صحيح"
+            }
+
+            // ترقية PIN القديم تلقائياً بعد نجاح التحقق.
+            if (PinCodeSecurity.needsUpgrade(storedPin)) {
+                userDao.update(
+                    user.copy(
+                        pinCode = PinCodeSecurity.hash(enteredPin)
+                    )
+                )
+            }
+
             val current = settingsDao.getSettings() ?: FactorySettingsEntity()
-            settingsDao.upsert(current.copy(activeUserId = user.id))
+
+            settingsDao.upsert(
+                current.copy(activeUserId = user.id)
+            )
+
             auditLogDao.insert(
                 AuditLogEntity(
                     action = AuditAction.MANAGE_USER,
@@ -155,25 +222,36 @@ class SettingsAndSecurityRepository(private val database: AppDatabase) {
         isActive: Boolean,
         performedBy: String
     ): Long {
+
         val cleanUser = username.trim()
         val cleanFull = fullName.trim()
         val cleanPin = pinCode.trim()
+
         require(cleanUser.isNotBlank()) { "اسم المستخدم مطلوب" }
         require(cleanFull.isNotBlank()) { "الاسم الكامل مطلوب" }
         require(role in UserRole.ALL) { "الدور الوظيفي غير صالح" }
 
         return database.withTransaction {
+
             val dup = userDao.countByUsernameExcluding(cleanUser, id)
-            require(dup == 0) { "اسم المستخدم «$cleanUser» مستخدم بالفعل" }
+            require(dup == 0) {
+                "اسم المستخدم «$cleanUser» مستخدم بالفعل"
+            }
 
             val now = System.currentTimeMillis()
+
             if (id == 0L) {
+
+                require(cleanPin.matches(Regex("\\d{4,12}"))) {
+                    "يجب تعيين PIN جديد من 4 إلى 12 رقماً"
+                }
+
                 val newId = userDao.insert(
                     UserEntity(
                         username = cleanUser,
                         fullName = cleanFull,
                         role = role,
-                        pinCode = cleanPin,
+                        pinCode = PinCodeSecurity.hash(cleanPin),
                         canManageMasterData = canManageMasterData,
                         canApproveDocuments = canApproveDocuments,
                         canCancelDocuments = canCancelDocuments,
@@ -183,6 +261,7 @@ class SettingsAndSecurityRepository(private val database: AppDatabase) {
                         createdAt = now
                     )
                 )
+
                 auditLogDao.insert(
                     AuditLogEntity(
                         action = AuditAction.MANAGE_USER,
@@ -193,19 +272,44 @@ class SettingsAndSecurityRepository(private val database: AppDatabase) {
                         timestamp = now
                     )
                 )
+
                 newId
+
             } else {
-                val existing = userDao.getById(id) ?: throw IllegalStateException("المستخدم غير موجود")
-                if (existing.role == UserRole.ADMIN && existing.isActive && (!isActive || role != UserRole.ADMIN)) {
+
+                val existing = userDao.getById(id)
+                    ?: throw IllegalStateException("المستخدم غير موجود")
+
+                if (
+                    existing.role == UserRole.ADMIN &&
+                    existing.isActive &&
+                    (!isActive || role != UserRole.ADMIN)
+                ) {
                     val adminCount = userDao.countActiveAdmins()
-                    check(adminCount > 1) { "يجب بقاء مدير نظام نشط واحد على الأقل" }
+
+                    check(adminCount > 1) {
+                        "يجب بقاء مدير نظام نشط واحد على الأقل"
+                    }
                 }
+
+                val updatedPin = if (cleanPin.isBlank()) {
+                    require(existing.pinCode.isNotBlank()) {
+                        "هذا الحساب لا يحتوي على PIN. يرجى تعيين رمز مرور جديد"
+                    }
+                    existing.pinCode
+                } else {
+                    require(cleanPin.matches(Regex("\\d{4,12}"))) {
+                        "يجب أن يتكون PIN من 4 إلى 12 رقماً"
+                    }
+                    PinCodeSecurity.hash(cleanPin)
+                }
+
                 userDao.update(
                     existing.copy(
                         username = cleanUser,
                         fullName = cleanFull,
                         role = role,
-                        pinCode = cleanPin,
+                        pinCode = updatedPin,
                         canManageMasterData = canManageMasterData,
                         canApproveDocuments = canApproveDocuments,
                         canCancelDocuments = canCancelDocuments,
@@ -214,6 +318,7 @@ class SettingsAndSecurityRepository(private val database: AppDatabase) {
                         isActive = isActive
                     )
                 )
+
                 auditLogDao.insert(
                     AuditLogEntity(
                         action = AuditAction.MANAGE_USER,
@@ -224,6 +329,7 @@ class SettingsAndSecurityRepository(private val database: AppDatabase) {
                         timestamp = now
                     )
                 )
+
                 id
             }
         }
