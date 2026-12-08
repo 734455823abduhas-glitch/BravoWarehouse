@@ -318,7 +318,10 @@ fun ReportsScreen(
                             accentColor = colors.red
                         ) {
                             if (isExporting) {
-                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = colors.navyAccent)
+                                LinearProgressIndicator(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    color = colors.navyAccent
+                                )
                             }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -349,7 +352,10 @@ fun ReportsScreen(
                                     },
                                     modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("report_preview_pdf_btn"),
                                     shape = RoundedCornerShape(10.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = colors.redButton, contentColor = Color.White)
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = colors.redButton,
+                                        contentColor = Color.White
+                                    )
                                 ) {
                                     Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
@@ -376,7 +382,10 @@ fun ReportsScreen(
                                     },
                                     modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("report_print_btn"),
                                     shape = RoundedCornerShape(10.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = colors.primaryButton, contentColor = Color.White)
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = colors.primaryButton,
+                                        contentColor = Color.White
+                                    )
                                 ) {
                                     Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
@@ -639,7 +648,7 @@ private fun buildReportData(
     return when (kind) {
         ReportKind.BALANCES -> {
             val headers = listOf("الكود", "الصنف", "المخزن", "الوارد", "المنصرف", "الرصيد", "القيمة")
-            val unitTotals = linkedMapOf<String, DoubleArray>() // [incoming, outgoing, balance, value, hasCost(0/1)]
+            val unitTotals = linkedMapOf<String, DoubleArray>()
             var totalStockValue = 0.0
             var hasAnyCost = false
             val rows = balances
@@ -711,44 +720,103 @@ private fun buildReportData(
         }
 
         ReportKind.ITEM_LEDGER -> {
-            val headers = listOf("التاريخ", "المستند", "الحركة", "الصنف", "المخزن", "الكمية", "الرصيد التراكمي")
-            val chronological = movements
+            val headers = listOf(
+                "التاريخ", "المستند", "الحركة", "الصنف",
+                "المخزن", "الكمية", "الرصيد التراكمي"
+            )
+
+            // جميع الحركات المطابقة للصنف والمخزن، قبل تطبيق الفترة الزمنية
+            val relevantMovements = movements
                 .filter { m ->
                     (warehouseFilter == null || m.warehouseId == warehouseFilter.id) &&
-                        (itemFilter == null || m.itemId == itemFilter.id) &&
-                        inDateRange(m.movementDate)
+                        (itemFilter == null || m.itemId == itemFilter.id)
                 }
-                .sortedWith(compareBy<StockMovementEntity> { it.movementDate }.thenBy { it.id })
+                .sortedWith(
+                    compareBy<StockMovementEntity> { it.movementDate }
+                        .thenBy { it.id }
+                )
 
             val runningByKey = mutableMapOf<Pair<Long, Long>, Double>()
-            val ledgerTotalsByUnit = linkedMapOf<String, DoubleArray>() // [incoming, outgoing]
-            val rows = chronological.mapNotNull { m ->
-                val item = itemMap[m.itemId]
-                val wh = warehouseMap[m.warehouseId]
-                val key = m.itemId to m.warehouseId
-                val next = (runningByKey[key] ?: 0.0) + MovementType.sign(m.movementType) * m.quantity
-                runningByKey[key] = next
-                if (!matchesQuery(m.documentNumber, item?.name.orEmpty(), wh?.name.orEmpty())) return@mapNotNull null
-                val unit = item?.unit?.trim().orEmpty()
-                val acc = ledgerTotalsByUnit.getOrPut(unit) { DoubleArray(2) }
-                val incoming = MovementType.isIncoming(m.movementType)
-                if (incoming) acc[0] += m.quantity else acc[1] += m.quantity
-                val signedQty = (if (incoming) "+" else "-") + DateTimeUtils.formatQty(m.quantity)
-                ReportRowEntry(
-                    values = listOf(
-                        DateTimeUtils.formatDateTime(m.movementDate, settings.dateFormat, settings.timeFormat),
-                        m.documentNumber,
-                        MovementType.label(m.movementType),
-                        item?.name ?: "#${m.itemId}",
-                        wh?.name ?: "#${m.warehouseId}",
-                        signedQty,
-                        DateTimeUtils.formatQty(next)
-                    ),
-                    documentId = m.documentId
-                )
-            }.reversed()
+
+            // احتساب الرصيد الافتتاحي من الحركات السابقة لتاريخ البداية
+            if (fromDate != null) {
+                relevantMovements
+                    .filter { it.movementDate < fromDate }
+                    .forEach { m ->
+                        val key = m.itemId to m.warehouseId
+                        val previous = runningByKey[key] ?: 0.0
+
+                        runningByKey[key] =
+                            previous +
+                            MovementType.sign(m.movementType) * m.quantity
+                    }
+            }
+
+            val ledgerTotalsByUnit =
+                linkedMapOf<String, DoubleArray>()
+
+            // حركات الفترة المحددة
+            val rows = relevantMovements
+                .filter { inDateRange(it.movementDate) }
+                .mapNotNull { m ->
+                    val item = itemMap[m.itemId]
+                    val wh = warehouseMap[m.warehouseId]
+                    val key = m.itemId to m.warehouseId
+
+                    val next =
+                        (runningByKey[key] ?: 0.0) +
+                            MovementType.sign(m.movementType) * m.quantity
+
+                    runningByKey[key] = next
+
+                    if (!matchesQuery(
+                            m.documentNumber,
+                            item?.name.orEmpty(),
+                            wh?.name.orEmpty()
+                        )
+                    ) {
+                        return@mapNotNull null
+                    }
+
+                    val unit = item?.unit?.trim().orEmpty()
+                    val acc = ledgerTotalsByUnit.getOrPut(unit) {
+                        DoubleArray(2)
+                    }
+
+                    val incoming = MovementType.isIncoming(m.movementType)
+
+                    if (incoming) {
+                        acc[0] += m.quantity
+                    } else {
+                        acc[1] += m.quantity
+                    }
+
+                    val signedQty =
+                        (if (incoming) "+" else "-") +
+                            DateTimeUtils.formatQty(m.quantity)
+
+                    ReportRowEntry(
+                        values = listOf(
+                            DateTimeUtils.formatDateTime(
+                                m.movementDate,
+                                settings.dateFormat,
+                                settings.timeFormat
+                            ),
+                            m.documentNumber,
+                            MovementType.label(m.movementType),
+                            item?.name ?: "#${m.itemId}",
+                            wh?.name ?: "#${m.warehouseId}",
+                            signedQty,
+                            DateTimeUtils.formatQty(next)
+                        ),
+                        documentId = m.documentId
+                    )
+                }
+                .reversed()
+
             val exportRows = buildList {
                 addAll(rows.map { it.values })
+
                 if (rows.isNotEmpty()) {
                     ledgerTotalsByUnit.forEach { (unit, acc) ->
                         add(
@@ -762,6 +830,7 @@ private fun buildReportData(
                                 ""
                             )
                         )
+
                         add(
                             listOf(
                                 "الإجمالي",
@@ -776,7 +845,14 @@ private fun buildReportData(
                     }
                 }
             }
-            BuiltReport("تقرير حركة صنف", subtitle, headers, rows, exportRows)
+
+            BuiltReport(
+                "تقرير حركة صنف",
+                subtitle,
+                headers,
+                rows,
+                exportRows
+            )
         }
 
         ReportKind.SUPPLY, ReportKind.DISPATCH, ReportKind.TRANSFERS, ReportKind.RETURNS -> {
