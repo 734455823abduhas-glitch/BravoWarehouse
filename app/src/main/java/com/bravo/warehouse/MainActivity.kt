@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -35,6 +36,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -73,6 +75,7 @@ import com.bravo.warehouse.ui.screens.WarehousesScreen
 import com.bravo.warehouse.ui.theme.BravoWarehouseTheme
 import com.bravo.warehouse.ui.viewmodel.BravoWarehouseViewModel
 import com.bravo.warehouse.util.FingerprintLoginPreferences
+import kotlinx.coroutines.launch
 
 class MainActivity : FragmentActivity() {
 
@@ -101,8 +104,13 @@ class MainActivity : FragmentActivity() {
             val dashboardStats by viewModel.dashboardStats.collectAsStateWithLifecycle()
             val auditLogs by viewModel.auditLogs.collectAsStateWithLifecycle()
 
-            var unlocked by rememberSaveable { mutableStateOf(false) }
-            var biometricRequested by rememberSaveable { mutableStateOf(false) }
+            var unlocked by rememberSaveable {
+                mutableStateOf(false)
+            }
+
+            var biometricRequested by rememberSaveable {
+                mutableStateOf(false)
+            }
 
             var biometricEnabled by remember {
                 mutableStateOf(
@@ -116,14 +124,19 @@ class MainActivity : FragmentActivity() {
                     BiometricManager.BIOMETRIC_SUCCESS
             }
 
-            // تحديث حالة البصمة عند العودة إلى التطبيق.
             DisposableEffect(this@MainActivity) {
-                val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-                    if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
-                        biometricEnabled =
-                            FingerprintLoginPreferences.isEnabled(this@MainActivity)
+                val observer =
+                    androidx.lifecycle.LifecycleEventObserver { _, event ->
+                        if (
+                            event ==
+                            androidx.lifecycle.Lifecycle.Event.ON_RESUME
+                        ) {
+                            biometricEnabled =
+                                FingerprintLoginPreferences.isEnabled(
+                                    this@MainActivity
+                                )
+                        }
                     }
-                }
 
                 lifecycle.addObserver(observer)
 
@@ -141,11 +154,13 @@ class MainActivity : FragmentActivity() {
                 if (
                     !unlocked &&
                     !biometricRequested &&
+                    activeUser.id > 0L &&
+                    activeUser.pinCode.isNotBlank() &&
                     biometricEnabled &&
-                    biometricAvailable &&
-                    activeUser.pinCode.isNotBlank()
+                    biometricAvailable
                 ) {
                     biometricRequested = true
+
                     showBiometricPrompt {
                         unlocked = true
                     }
@@ -160,426 +175,468 @@ class MainActivity : FragmentActivity() {
                 LocalLayoutDirection provides LayoutDirection.Rtl
             ) {
                 BravoWarehouseTheme {
-                    if (!unlocked && activeUser.pinCode.isNotBlank()) {
-                        PinLockScreen(
-                            correctPin = activeUser.pinCode.trim(),
-                            biometricAvailable =
-                                biometricEnabled && biometricAvailable,
-                            onBiometric = {
-                                showBiometricPrompt {
+
+                    when {
+                        // انتظر تحميل المستخدم الحقيقي.
+                        activeUser.id <= 0L -> {
+                            LoadingLoginScreen()
+                        }
+
+                        // إعداد PIN لأول مرة.
+                        activeUser.pinCode.isBlank() && !unlocked -> {
+                            InitialPinSetupScreen(
+                                onSave = { pin ->
+                                    viewModel.initializeActiveUserPin(pin)
                                     unlocked = true
                                 }
-                            },
-                            onUnlocked = {
-                                unlocked = true
-                            }
-                        )
-                    } else {
-                        val navController = rememberNavController()
-                        val backStackEntry by
-                            navController.currentBackStackEntryAsState()
-                        val destination = backStackEntry?.destination
-
-                        var showModulesSheet by remember {
-                            mutableStateOf(false)
+                            )
                         }
 
-                        var showBiometricSettings by remember {
-                            mutableStateOf(false)
-                        }
+                        // شاشة التحقق من PIN.
+                        !unlocked -> {
+                            PinLockScreen(
+                                biometricAvailable =
+                                    biometricEnabled && biometricAvailable,
 
-                        val currentHubTab = when {
-                            destination == null ||
-                                destination.hasRoute<BravoRoute.Dashboard>() ->
-                                OnyxTopTab.DASHBOARD
+                                onBiometric = {
+                                    showBiometricPrompt {
+                                        unlocked = true
+                                    }
+                                },
 
-                            destination.hasRoute<BravoRoute.Documents>() ->
-                                OnyxTopTab.DOCUMENTS
-
-                            destination.hasRoute<BravoRoute.Items>() ->
-                                OnyxTopTab.ITEMS
-
-                            destination.hasRoute<BravoRoute.Reports>() ->
-                                OnyxTopTab.REPORTS
-
-                            destination.hasRoute<BravoRoute.Settings>() ->
-                                OnyxTopTab.MORE
-
-                            else -> null
-                        }
-
-                        fun navigateToHub(route: BravoRoute) {
-                            navController.navigate(route) {
-                                popUpTo<BravoRoute.Dashboard> {
-                                    saveState = true
-                                }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        }
-
-                        BackHandlerCompat(unlocked) {
-                            if (
-                                destination?.hasRoute<BravoRoute.Dashboard>() == true ||
-                                !navController.popBackStack()
-                            ) {
-                                showExitDialog = true
-                            }
-                        }
-
-                        Column(modifier = Modifier.fillMaxSize()) {
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .then(
-                                        if (currentHubTab != null)
-                                            Modifier.consumeWindowInsets(
-                                                WindowInsets.navigationBars
-                                            )
-                                        else Modifier
+                                onVerify = { enteredPin ->
+                                    viewModel.switchActiveUser(
+                                        activeUser.id,
+                                        enteredPin
                                     )
-                            ) {
-                                NavHost(
-                                    navController = navController,
-                                    startDestination = BravoRoute.Dashboard
-                                ) {
-                                    composable<BravoRoute.Dashboard> {
-                                        DashboardScreen(
-                                            stats = dashboardStats,
-                                            settings = settings,
-                                            activeUser = activeUser,
-                                            items = items,
-                                            warehouses = warehouses,
-                                            documents = documents,
-                                            movements = movements,
-                                            onNavigate = { route ->
-                                                navController.navigate(route)
-                                            }
-                                        )
-                                    }
+                                },
 
-                                    composable<BravoRoute.Items> {
-                                        ItemsScreen(
-                                            viewModel,
-                                            items,
-                                            balances,
-                                            settings,
-                                            activeUser
-                                        ) {
-                                            navController.popBackStack()
-                                        }
-                                    }
-
-                                    composable<BravoRoute.Warehouses> {
-                                        WarehousesScreen(
-                                            viewModel,
-                                            warehouses,
-                                            balances,
-                                            activeUser
-                                        ) {
-                                            navController.popBackStack()
-                                        }
-                                    }
-
-                                    composable<BravoRoute.Supply> { entry ->
-                                        val route =
-                                            entry.toRoute<BravoRoute.Supply>()
-
-                                        SupplyScreen(
-                                            route.draftId,
-                                            viewModel,
-                                            activeItems,
-                                            activeWarehouses,
-                                            settings,
-                                            activeUser
-                                        ) {
-                                            navController.popBackStack()
-                                        }
-                                    }
-
-                                    composable<BravoRoute.Dispatch> { entry ->
-                                        val route =
-                                            entry.toRoute<BravoRoute.Dispatch>()
-
-                                        DispatchScreen(
-                                            route.draftId,
-                                            viewModel,
-                                            activeItems,
-                                            activeWarehouses,
-                                            settings,
-                                            activeUser
-                                        ) {
-                                            navController.popBackStack()
-                                        }
-                                    }
-
-                                    composable<BravoRoute.Transfer> { entry ->
-                                        val route =
-                                            entry.toRoute<BravoRoute.Transfer>()
-
-                                        TransferScreen(
-                                            route.draftId,
-                                            viewModel,
-                                            activeItems,
-                                            activeWarehouses,
-                                            settings,
-                                            activeUser
-                                        ) {
-                                            navController.popBackStack()
-                                        }
-                                    }
-
-                                    composable<BravoRoute.Returns> { entry ->
-                                        val route =
-                                            entry.toRoute<BravoRoute.Returns>()
-
-                                        ReturnsScreen(
-                                            route.draftId,
-                                            viewModel,
-                                            activeItems,
-                                            warehouses,
-                                            settings,
-                                            activeUser
-                                        ) {
-                                            navController.popBackStack()
-                                        }
-                                    }
-
-                                    composable<BravoRoute.Stocktaking> { entry ->
-                                        val route =
-                                            entry.toRoute<BravoRoute.Stocktaking>()
-
-                                        StocktakingScreen(
-                                            route.draftId,
-                                            viewModel,
-                                            activeItems,
-                                            activeWarehouses,
-                                            settings,
-                                            activeUser
-                                        ) {
-                                            navController.popBackStack()
-                                        }
-                                    }
-
-                                    composable<BravoRoute.Documents> {
-                                        DocumentsScreen(
-                                            viewModel = viewModel,
-                                            documents = documents,
-                                            items = items,
-                                            warehouses = warehouses,
-                                            settings = settings,
-                                            activeUser = activeUser,
-                                            onEditDraft = { docType, docId ->
-                                                val target = when (docType) {
-                                                    DocumentType.SUPPLY ->
-                                                        BravoRoute.Supply(docId)
-
-                                                    DocumentType.DISPATCH ->
-                                                        BravoRoute.Dispatch(docId)
-
-                                                    DocumentType.TRANSFER ->
-                                                        BravoRoute.Transfer(docId)
-
-                                                    DocumentType.RETURN_SUPPLY,
-                                                    DocumentType.RETURN_DISPATCH ->
-                                                        BravoRoute.Returns(docId)
-
-                                                    DocumentType.STOCKTAKING ->
-                                                        BravoRoute.Stocktaking(docId)
-
-                                                    else -> null
-                                                }
-
-                                                if (target != null) {
-                                                    navController.navigate(target)
-                                                }
-                                            },
-                                            onBack = {
-                                                navController.popBackStack()
-                                            }
-                                        )
-                                    }
-
-                                    composable<BravoRoute.Reports> {
-                                        ReportsScreen(
-                                            items,
-                                            warehouses,
-                                            balances,
-                                            movements,
-                                            documents,
-                                            settings,
-                                            activeUser
-                                        ) {
-                                            navController.popBackStack()
-                                        }
-                                    }
-
-                                    composable<BravoRoute.Settings> {
-                                        SettingsScreen(
-                                            viewModel = viewModel,
-                                            settings = settings,
-                                            users = users,
-                                            activeUser = activeUser,
-                                            warehouses = warehouses,
-                                            onNavigateWarehouses = {
-                                                navController.navigate(
-                                                    BravoRoute.Warehouses
-                                                )
-                                            },
-                                            onNavigateBackup = {
-                                                navController.navigate(
-                                                    BravoRoute.Backup
-                                                )
-                                            },
-                                            onNavigateAuditLog = {
-                                                navController.navigate(
-                                                    BravoRoute.AuditLog
-                                                )
-                                            },
-                                            onBack = {
-                                                navController.popBackStack()
-                                            }
-                                        )
-                                    }
-
-                                    composable<BravoRoute.Backup> {
-                                        BackupScreen(
-                                            viewModel = viewModel,
-                                            activeUser = activeUser,
-                                            itemsCount = items.size,
-                                            warehousesCount = warehouses.size,
-                                            documentsCount = documents.size,
-                                            onRestoreComplete = {
-                                                app.resetContainer()
-                                                recreate()
-                                            },
-                                            onBack = {
-                                                navController.popBackStack()
-                                            }
-                                        )
-                                    }
-
-                                    composable<BravoRoute.AuditLog> {
-                                        AuditLogScreen(
-                                            auditLogs,
-                                            settings
-                                        ) {
-                                            navController.popBackStack()
-                                        }
-                                    }
+                                onUnlocked = {
+                                    unlocked = true
                                 }
+                            )
+                        }
 
-                                if (
-                                    destination?.hasRoute<BravoRoute.Settings>() == true &&
-                                    activeUser.canManageBackupAndSettings
-                                ) {
-                                    FloatingActionButton(
-                                        onClick = {
-                                            showBiometricSettings = true
-                                        },
-                                        modifier = Modifier
-                                            .align(Alignment.BottomEnd)
-                                            .padding(16.dp)
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Fingerprint,
-                                            contentDescription =
-                                                "إعدادات الدخول بالبصمة"
-                                        )
+                        // التطبيق بعد اجتياز الحماية.
+                        else -> {
+                            val navController = rememberNavController()
+
+                            val backStackEntry by
+                                navController.currentBackStackEntryAsState()
+
+                            val destination = backStackEntry?.destination
+
+                            var showModulesSheet by remember {
+                                mutableStateOf(false)
+                            }
+
+                            var showBiometricSettings by remember {
+                                mutableStateOf(false)
+                            }
+
+                            val currentHubTab = when {
+                                destination == null ||
+                                    destination.hasRoute<BravoRoute.Dashboard>() ->
+                                    OnyxTopTab.DASHBOARD
+
+                                destination.hasRoute<BravoRoute.Documents>() ->
+                                    OnyxTopTab.DOCUMENTS
+
+                                destination.hasRoute<BravoRoute.Items>() ->
+                                    OnyxTopTab.ITEMS
+
+                                destination.hasRoute<BravoRoute.Reports>() ->
+                                    OnyxTopTab.REPORTS
+
+                                destination.hasRoute<BravoRoute.Settings>() ->
+                                    OnyxTopTab.MORE
+
+                                else -> null
+                            }
+
+                            fun navigateToHub(route: BravoRoute) {
+                                navController.navigate(route) {
+                                    popUpTo<BravoRoute.Dashboard> {
+                                        saveState = true
                                     }
+                                    launchSingleTop = true
+                                    restoreState = true
                                 }
                             }
 
-                            if (currentHubTab != null) {
-                                OnyxBottomNavigationBar(
-                                    selectedTab = currentHubTab,
-                                    onSelectTab = { tab ->
-                                        when (tab) {
-                                            OnyxTopTab.DASHBOARD ->
-                                                navigateToHub(BravoRoute.Dashboard)
+                            BackHandlerCompat(unlocked) {
+                                if (
+                                    destination?.hasRoute<BravoRoute.Dashboard>() == true ||
+                                    !navController.popBackStack()
+                                ) {
+                                    showExitDialog = true
+                                }
+                            }
 
-                                            OnyxTopTab.DOCUMENTS ->
-                                                navigateToHub(BravoRoute.Documents)
+                            Column(
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .then(
+                                            if (currentHubTab != null)
+                                                Modifier.consumeWindowInsets(
+                                                    WindowInsets.navigationBars
+                                                )
+                                            else Modifier
+                                        )
+                                ) {
+                                    NavHost(
+                                        navController = navController,
+                                        startDestination = BravoRoute.Dashboard
+                                    ) {
+                                        composable<BravoRoute.Dashboard> {
+                                            DashboardScreen(
+                                                stats = dashboardStats,
+                                                settings = settings,
+                                                activeUser = activeUser,
+                                                items = items,
+                                                warehouses = warehouses,
+                                                documents = documents,
+                                                movements = movements,
+                                                onNavigate = { route ->
+                                                    navController.navigate(route)
+                                                }
+                                            )
+                                        }
 
-                                            OnyxTopTab.ITEMS ->
-                                                navigateToHub(BravoRoute.Items)
+                                        composable<BravoRoute.Items> {
+                                            ItemsScreen(
+                                                viewModel,
+                                                items,
+                                                balances,
+                                                settings,
+                                                activeUser
+                                            ) {
+                                                navController.popBackStack()
+                                            }
+                                        }
 
-                                            OnyxTopTab.REPORTS ->
-                                                navigateToHub(BravoRoute.Reports)
+                                        composable<BravoRoute.Warehouses> {
+                                            WarehousesScreen(
+                                                viewModel,
+                                                warehouses,
+                                                balances,
+                                                activeUser
+                                            ) {
+                                                navController.popBackStack()
+                                            }
+                                        }
 
-                                            OnyxTopTab.MORE ->
-                                                showModulesSheet = true
+                                        composable<BravoRoute.Supply> { entry ->
+                                            val route =
+                                                entry.toRoute<BravoRoute.Supply>()
+
+                                            SupplyScreen(
+                                                route.draftId,
+                                                viewModel,
+                                                activeItems,
+                                                activeWarehouses,
+                                                settings,
+                                                activeUser
+                                            ) {
+                                                navController.popBackStack()
+                                            }
+                                        }
+
+                                        composable<BravoRoute.Dispatch> { entry ->
+                                            val route =
+                                                entry.toRoute<BravoRoute.Dispatch>()
+
+                                            DispatchScreen(
+                                                route.draftId,
+                                                viewModel,
+                                                activeItems,
+                                                activeWarehouses,
+                                                settings,
+                                                activeUser
+                                            ) {
+                                                navController.popBackStack()
+                                            }
+                                        }
+
+                                        composable<BravoRoute.Transfer> { entry ->
+                                            val route =
+                                                entry.toRoute<BravoRoute.Transfer>()
+
+                                            TransferScreen(
+                                                route.draftId,
+                                                viewModel,
+                                                activeItems,
+                                                activeWarehouses,
+                                                settings,
+                                                activeUser
+                                            ) {
+                                                navController.popBackStack()
+                                            }
+                                        }
+
+                                        composable<BravoRoute.Returns> { entry ->
+                                            val route =
+                                                entry.toRoute<BravoRoute.Returns>()
+
+                                            ReturnsScreen(
+                                                route.draftId,
+                                                viewModel,
+                                                activeItems,
+                                                warehouses,
+                                                settings,
+                                                activeUser
+                                            ) {
+                                                navController.popBackStack()
+                                            }
+                                        }
+
+                                        composable<BravoRoute.Stocktaking> { entry ->
+                                            val route =
+                                                entry.toRoute<BravoRoute.Stocktaking>()
+
+                                            StocktakingScreen(
+                                                route.draftId,
+                                                viewModel,
+                                                activeItems,
+                                                activeWarehouses,
+                                                settings,
+                                                activeUser
+                                            ) {
+                                                navController.popBackStack()
+                                            }
+                                        }
+
+                                        composable<BravoRoute.Documents> {
+                                            DocumentsScreen(
+                                                viewModel = viewModel,
+                                                documents = documents,
+                                                items = items,
+                                                warehouses = warehouses,
+                                                settings = settings,
+                                                activeUser = activeUser,
+                                                onEditDraft = { docType, docId ->
+                                                    val target = when (docType) {
+                                                        DocumentType.SUPPLY ->
+                                                            BravoRoute.Supply(docId)
+
+                                                        DocumentType.DISPATCH ->
+                                                            BravoRoute.Dispatch(docId)
+
+                                                        DocumentType.TRANSFER ->
+                                                            BravoRoute.Transfer(docId)
+
+                                                        DocumentType.RETURN_SUPPLY,
+                                                        DocumentType.RETURN_DISPATCH ->
+                                                            BravoRoute.Returns(docId)
+
+                                                        DocumentType.STOCKTAKING ->
+                                                            BravoRoute.Stocktaking(docId)
+
+                                                        else -> null
+                                                    }
+
+                                                    if (target != null) {
+                                                        navController.navigate(target)
+                                                    }
+                                                },
+                                                onBack = {
+                                                    navController.popBackStack()
+                                                }
+                                            )
+                                        }
+
+                                        composable<BravoRoute.Reports> {
+                                            ReportsScreen(
+                                                items,
+                                                warehouses,
+                                                balances,
+                                                movements,
+                                                documents,
+                                                settings,
+                                                activeUser
+                                            ) {
+                                                navController.popBackStack()
+                                            }
+                                        }
+
+                                        composable<BravoRoute.Settings> {
+                                            SettingsScreen(
+                                                viewModel = viewModel,
+                                                settings = settings,
+                                                users = users,
+                                                activeUser = activeUser,
+                                                warehouses = warehouses,
+                                                onNavigateWarehouses = {
+                                                    navController.navigate(
+                                                        BravoRoute.Warehouses
+                                                    )
+                                                },
+                                                onNavigateBackup = {
+                                                    navController.navigate(
+                                                        BravoRoute.Backup
+                                                    )
+                                                },
+                                                onNavigateAuditLog = {
+                                                    navController.navigate(
+                                                        BravoRoute.AuditLog
+                                                    )
+                                                },
+                                                onBack = {
+                                                    navController.popBackStack()
+                                                }
+                                            )
+                                        }
+
+                                        composable<BravoRoute.Backup> {
+                                            BackupScreen(
+                                                viewModel = viewModel,
+                                                activeUser = activeUser,
+                                                itemsCount = items.size,
+                                                warehousesCount = warehouses.size,
+                                                documentsCount = documents.size,
+                                                onRestoreComplete = {
+                                                    app.resetContainer()
+                                                    recreate()
+                                                },
+                                                onBack = {
+                                                    navController.popBackStack()
+                                                }
+                                            )
+                                        }
+
+                                        composable<BravoRoute.AuditLog> {
+                                            AuditLogScreen(
+                                                auditLogs,
+                                                settings
+                                            ) {
+                                                navController.popBackStack()
+                                            }
+                                        }
+                                    }
+
+                                    if (
+                                        destination?.hasRoute<BravoRoute.Settings>() == true &&
+                                        activeUser.canManageBackupAndSettings
+                                    ) {
+                                        FloatingActionButton(
+                                            onClick = {
+                                                showBiometricSettings = true
+                                            },
+                                            modifier = Modifier
+                                                .align(Alignment.BottomEnd)
+                                                .padding(16.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Fingerprint,
+                                                contentDescription =
+                                                    "إعدادات الدخول بالبصمة"
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (currentHubTab != null) {
+                                    OnyxBottomNavigationBar(
+                                        selectedTab = currentHubTab,
+                                        onSelectTab = { tab ->
+                                            when (tab) {
+                                                OnyxTopTab.DASHBOARD ->
+                                                    navigateToHub(
+                                                        BravoRoute.Dashboard
+                                                    )
+
+                                                OnyxTopTab.DOCUMENTS ->
+                                                    navigateToHub(
+                                                        BravoRoute.Documents
+                                                    )
+
+                                                OnyxTopTab.ITEMS ->
+                                                    navigateToHub(
+                                                        BravoRoute.Items
+                                                    )
+
+                                                OnyxTopTab.REPORTS ->
+                                                    navigateToHub(
+                                                        BravoRoute.Reports
+                                                    )
+
+                                                OnyxTopTab.MORE ->
+                                                    showModulesSheet = true
+                                            }
+                                        },
+                                        onOpenModulesSheet = {
+                                            showModulesSheet = true
+                                        }
+                                    )
+                                }
+                            }
+
+                            if (showModulesSheet) {
+                                OnyxModulesBottomSheet(
+                                    onNavigate = { route ->
+                                        if (route is BravoRoute.Dashboard) {
+                                            navigateToHub(route)
+                                        } else {
+                                            navController.navigate(route) {
+                                                launchSingleTop = true
+                                            }
                                         }
                                     },
-                                    onOpenModulesSheet = {
-                                        showModulesSheet = true
+                                    onDismiss = {
+                                        showModulesSheet = false
                                     }
                                 )
                             }
-                        }
 
-                        if (showModulesSheet) {
-                            OnyxModulesBottomSheet(
-                                onNavigate = { route ->
-                                    if (route is BravoRoute.Dashboard) {
-                                        navigateToHub(route)
-                                    } else {
-                                        navController.navigate(route) {
-                                            launchSingleTop = true
+                            if (showBiometricSettings) {
+                                BiometricLoginSettingsDialog(
+                                    hasPinFallback =
+                                        activeUser.pinCode.isNotBlank(),
+                                    onDismiss = {
+                                        showBiometricSettings = false
+                                        biometricEnabled =
+                                            FingerprintLoginPreferences.isEnabled(
+                                                this@MainActivity
+                                            )
+                                    }
+                                )
+                            }
+
+                            if (showExitDialog) {
+                                AlertDialog(
+                                    onDismissRequest = {
+                                        showExitDialog = false
+                                    },
+                                    title = {
+                                        Text("تأكيد الخروج")
+                                    },
+                                    text = {
+                                        Text("هل تريد الخروج من التطبيق؟")
+                                    },
+                                    confirmButton = {
+                                        TextButton(
+                                            onClick = {
+                                                showExitDialog = false
+                                                finish()
+                                            }
+                                        ) {
+                                            Text("نعم، خروج")
+                                        }
+                                    },
+                                    dismissButton = {
+                                        TextButton(
+                                            onClick = {
+                                                showExitDialog = false
+                                            }
+                                        ) {
+                                            Text("إلغاء")
                                         }
                                     }
-                                },
-                                onDismiss = {
-                                    showModulesSheet = false
-                                }
-                            )
-                        }
-
-                        if (showBiometricSettings) {
-                            BiometricLoginSettingsDialog(
-                                hasPinFallback =
-                                    activeUser.pinCode.isNotBlank(),
-                                onDismiss = {
-                                    showBiometricSettings = false
-                                    biometricEnabled =
-                                        FingerprintLoginPreferences.isEnabled(
-                                            this@MainActivity
-                                        )
-                                }
-                            )
-                        }
-
-                        if (showExitDialog) {
-                            AlertDialog(
-                                onDismissRequest = {
-                                    showExitDialog = false
-                                },
-                                title = {
-                                    Text("تأكيد الخروج")
-                                },
-                                text = {
-                                    Text("هل تريد الخروج من التطبيق؟")
-                                },
-                                confirmButton = {
-                                    TextButton(
-                                        onClick = {
-                                            showExitDialog = false
-                                            finish()
-                                        }
-                                    ) {
-                                        Text("نعم، خروج")
-                                    }
-                                },
-                                dismissButton = {
-                                    TextButton(
-                                        onClick = {
-                                            showExitDialog = false
-                                        }
-                                    ) {
-                                        Text("إلغاء")
-                                    }
-                                }
-                            )
+                                )
+                            }
                         }
                     }
                 }
@@ -623,10 +680,158 @@ class MainActivity : FragmentActivity() {
 }
 
 @Composable
+private fun LoadingLoginScreen() {
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            CircularProgressIndicator()
+            Text(
+                text = "جارٍ تحميل بيانات المستخدم...",
+                modifier = Modifier.padding(top = 16.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun InitialPinSetupScreen(
+    onSave: suspend (String) -> Unit
+) {
+    var pin by rememberSaveable {
+        mutableStateOf("")
+    }
+
+    var confirmation by rememberSaveable {
+        mutableStateOf("")
+    }
+
+    var error by remember {
+        mutableStateOf<String?>(null)
+    }
+
+    var saving by remember {
+        mutableStateOf(false)
+    }
+
+    val scope = rememberCoroutineScope()
+
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = "براڤو برو",
+                style = MaterialTheme.typography.headlineMedium
+            )
+
+            Text(
+                text = "إعداد رمز الدخول لأول مرة",
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.padding(top = 16.dp)
+            )
+
+            Text(
+                text = "أنشئ رمزاً من 4 إلى 12 رقماً لحماية حسابك.",
+                modifier = Modifier.padding(top = 8.dp)
+            )
+
+            OutlinedTextField(
+                value = pin,
+                onValueChange = {
+                    if (it.length <= 12 && it.all(Char::isDigit)) {
+                        pin = it
+                        error = null
+                    }
+                },
+                label = {
+                    Text("رمز PIN الجديد")
+                },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.NumberPassword
+                ),
+                modifier = Modifier.padding(top = 16.dp)
+            )
+
+            OutlinedTextField(
+                value = confirmation,
+                onValueChange = {
+                    if (it.length <= 12 && it.all(Char::isDigit)) {
+                        confirmation = it
+                        error = null
+                    }
+                },
+                label = {
+                    Text("تأكيد رمز PIN")
+                },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.NumberPassword
+                ),
+                modifier = Modifier.padding(top = 12.dp)
+            )
+
+            if (error != null) {
+                Text(
+                    text = error!!,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(top = 8.dp)
+                )
+            }
+
+            Button(
+                enabled = !saving &&
+                    pin.length in 4..12 &&
+                    confirmation.length in 4..12,
+                onClick = {
+                    if (pin != confirmation) {
+                        error = "رمزا PIN غير متطابقين"
+                        return@Button
+                    }
+
+                    saving = true
+                    error = null
+
+                    scope.launch {
+                        try {
+                            onSave(pin)
+                        } catch (e: Exception) {
+                            error = e.message ?: "تعذر حفظ رمز PIN"
+                        } finally {
+                            saving = false
+                        }
+                    }
+                },
+                modifier = Modifier.padding(top = 20.dp)
+            ) {
+                Text(
+                    if (saving) "جارٍ الحفظ..." else "حفظ ومتابعة"
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun PinLockScreen(
-    correctPin: String,
     biometricAvailable: Boolean,
     onBiometric: () -> Unit,
+    onVerify: suspend (String) -> Unit,
     onUnlocked: () -> Unit
 ) {
     var pin by rememberSaveable {
@@ -634,8 +839,14 @@ private fun PinLockScreen(
     }
 
     var error by remember {
+        mutableStateOf<String?>(null)
+    }
+
+    var checking by remember {
         mutableStateOf(false)
     }
+
+    val scope = rememberCoroutineScope()
 
     Surface(
         modifier = Modifier.fillMaxSize(),
@@ -664,14 +875,14 @@ private fun PinLockScreen(
                 onValueChange = {
                     if (it.length <= 12 && it.all(Char::isDigit)) {
                         pin = it
-                        error = false
+                        error = null
                     }
                 },
                 label = {
                     Text("رمز PIN")
                 },
                 singleLine = true,
-                isError = error,
+                isError = error != null,
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.NumberPassword
@@ -679,27 +890,37 @@ private fun PinLockScreen(
                 modifier = Modifier.padding(top = 16.dp)
             )
 
-            if (error) {
+            if (error != null) {
                 Text(
-                    "الرمز غير صحيح",
+                    text = error!!,
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.padding(top = 8.dp)
                 )
             }
 
             Button(
-                enabled = pin.isNotBlank(),
+                enabled = !checking && pin.isNotBlank(),
                 onClick = {
-                    if (pin.trim() == correctPin) {
-                        onUnlocked()
-                    } else {
-                        error = true
-                        pin = ""
+                    checking = true
+                    error = null
+
+                    scope.launch {
+                        try {
+                            onVerify(pin)
+                            onUnlocked()
+                        } catch (_: Exception) {
+                            error = "رمز PIN غير صحيح"
+                            pin = ""
+                        } finally {
+                            checking = false
+                        }
                     }
                 },
                 modifier = Modifier.padding(top = 16.dp)
             ) {
-                Text("دخول")
+                Text(
+                    if (checking) "جارٍ التحقق..." else "دخول"
+                )
             }
 
             if (biometricAvailable) {
